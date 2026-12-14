@@ -8,13 +8,15 @@
 # It instruments the add_path() function using eBPF and UProbes.
 ###############################################
 
-import os
-import sys
-import json
 import argparse
-from enum import IntEnum, auto
-from datetime import datetime
+import json
+import os
 import struct
+import sys
+from datetime import datetime
+from enum import IntEnum, auto
+from typing import ClassVar
+
 from bcc import BPF
 
 from pg_plan_alternatives import __version__
@@ -121,7 +123,7 @@ parser.add_argument(
 class PlanAlternativesTracer:
     """Main tracer class"""
 
-    JOIN_PATH_TYPES = {"T_NestLoop", "T_MergeJoin", "T_HashJoin"}
+    JOIN_PATH_TYPES: ClassVar[set[str]] = {"T_NestLoop", "T_MergeJoin", "T_HashJoin"}
 
     def __init__(self, args):
         self.args = args
@@ -238,7 +240,7 @@ class PlanAlternativesTracer:
         """Initialize tracer: compile/load BPF and attach probes."""
         self.setup_bpf()
 
-    def handle_event(self, _cpu, data, _size):
+    def handle_event(self, _cpu, data, _size):  # noqa: PLR0912, PLR0915
         """Handle a plan event from BPF"""
         event = self.bpf["planevents"].event(data)
 
@@ -368,10 +370,8 @@ class PlanAlternativesTracer:
             try:
                 # Opening for long-lived use; using a context manager here would
                 # close the file immediately.
-                # pylint: disable=consider-using-with
-                self.output_file = open(self.args.output, "w", encoding="utf-8")
-                # pylint: enable=consider-using-with
-            except IOError as e:
+                self.output_file = open(self.args.output, "w", encoding="utf-8")  # noqa: SIM115
+            except OSError as e:
                 print(f"Error opening output file: {e}", file=sys.stderr)
                 sys.exit(1)
 

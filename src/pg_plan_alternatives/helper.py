@@ -2,18 +2,17 @@
 Helper classes for pg_plan_alternatives
 """
 
+import json
 import os
 import re
 import sys
-import json
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import urlparse
 
-from elftools.elf.elffile import ELFFile
-from elftools.dwarf.dwarf_expr import DWARFExprParser
-
 import psycopg2
+from elftools.dwarf.dwarf_expr import DWARFExprParser
+from elftools.elf.elffile import ELFFile
 
 
 class BPFHelper:
@@ -44,7 +43,7 @@ class BPFHelper:
         if not bpf_file.exists():
             raise FileNotFoundError(f"BPF file not found: {bpf_file}")
 
-        with open(bpf_file, "r", encoding="utf-8") as f:
+        with open(bpf_file, encoding="utf-8") as f:
             return f.read()
 
     @staticmethod
@@ -64,7 +63,7 @@ class BPFHelper:
 class DwarfOffsetHelper:
     """Resolve struct field offsets from DWARF debug information."""
 
-    REQUIRED_FIELDS: dict[str, tuple[str, str]] = {
+    REQUIRED_FIELDS: ClassVar[dict[str, tuple[str, str]]] = {
         "OFFSET_PATH_TYPE": ("Path", "type"),
         "OFFSET_PATH_PATHTYPE": ("Path", "pathtype"),
         "OFFSET_PATH_PARENT": ("Path", "parent"),
@@ -186,24 +185,23 @@ class DwarfOffsetHelper:
         if isinstance(location.value, int):
             result = int(location.value)
         elif isinstance(location.value, (bytes, bytearray)):
-            if DWARFExprParser is not None:
-                try:
-                    expr_parser = DWARFExprParser(member_die.dwarfinfo.structs)
-                    ops = expr_parser.parse_expr(location.value)
-                except (ValueError, TypeError, AttributeError, IndexError):
-                    ops = []
+            try:
+                expr_parser = DWARFExprParser(member_die.dwarfinfo.structs)
+                ops = expr_parser.parse_expr(location.value)
+            except (ValueError, TypeError, AttributeError, IndexError):
+                ops = []
 
-                if len(ops) == 1 and ops[0].op_name in {
-                    "DW_OP_plus_uconst",
-                    "DW_OP_constu",
-                }:
-                    result = int(ops[0].args[0])
-                elif (
-                    len(ops) == 2
-                    and ops[0].op_name == "DW_OP_constu"
-                    and ops[1].op_name == "DW_OP_plus"
-                ):
-                    result = int(ops[0].args[0])
+            single_op = len(ops) == 1 and ops[0].op_name in {
+                "DW_OP_plus_uconst",
+                "DW_OP_constu",
+            }
+            constu_plus = (
+                len(ops) == 2
+                and ops[0].op_name == "DW_OP_constu"
+                and ops[1].op_name == "DW_OP_plus"
+            )
+            if single_op or constu_plus:
+                result = int(ops[0].args[0])
 
         return result
 
@@ -275,7 +273,7 @@ class DwarfOffsetHelper:
             return {}
 
         try:
-            with open(cache_file, "r", encoding="utf-8") as fh:
+            with open(cache_file, encoding="utf-8") as fh:
                 data = json.load(fh)
             if not isinstance(data, dict):
                 return {}
@@ -302,8 +300,8 @@ class NodeTagHelper:
     `load_from_file()` before the mappings are used.
     """
 
-    _name_by_value = {}
-    _value_by_name = {}
+    _name_by_value: ClassVar[dict[int, str]] = {}
+    _value_by_name: ClassVar[dict[str, int]] = {}
 
     @staticmethod
     def load_from_file(filepath):
@@ -320,7 +318,7 @@ class NodeTagHelper:
 
         pattern = re.compile(r"^(T_[A-Za-z0-9_]+)\s*=\s*(\d+)\s*,")
 
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(filepath, encoding="utf-8") as f:
             for raw in f:
                 line = raw.strip()
                 if (
@@ -354,11 +352,11 @@ class NodeTagHelper:
 
 
 class OIDResolver:
-    """Resolve PostgreSQL OIDs to human‑readable names and cache results.
+    """Resolve PostgreSQL OIDs to human-readable names and cache results.
 
     The resolver connects to a live PostgreSQL database using a standard
     connection URL (e.g. ``postgres://user:pass@host:5432/db``).  During
-    initialization it fetches the catalog entries and warms an in‑memory
+    initialization it fetches the catalog entries and warms an in-memory
     cache so subsequent lookups are very fast.
 
     ``psycopg2`` is a hard requirement of the package; the resolver assumes
@@ -413,7 +411,7 @@ class OIDResolver:
     def fetch_all_oids(self):
         """Retrieve the full relation catalog and populate the cache."""
         select_stmt = """
-        SELECT n.nspname, c.relname, c.oid 
+        SELECT n.nspname, c.relname, c.oid
         FROM pg_namespace n
         JOIN pg_class c ON n.oid = c.relnamespace
         """
@@ -445,7 +443,7 @@ class OIDResolver:
             return ""
 
     def resolve_oid(self, oid):
-        """Return a human‑readable name for *oid*.
+        """Return a human-readable name for *oid*.
 
         The cache is checked first; on a miss the database will be queried.
         """

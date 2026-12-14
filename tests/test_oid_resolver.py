@@ -3,6 +3,7 @@ Unit tests for the OIDResolver helper class.
 """
 
 import unittest
+
 from pg_plan_alternatives import helper
 
 

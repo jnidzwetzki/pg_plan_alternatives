@@ -510,7 +510,7 @@ The implementation uses pointer-based tracking plus timestamp/type disambiguatio
 ## 📋 Requirements
 
 - Linux with eBPF support (kernel 4.9+)
-- Python 3.10+
+- Python 3.11+
 - Root privileges (required for eBPF)
 - PostgreSQL 17, or 18 with debug symbols
 - BCC (BPF Compiler Collection)
