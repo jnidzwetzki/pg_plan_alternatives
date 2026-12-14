@@ -563,6 +563,23 @@ sudo apt-get install graphviz
 pip install pg_plan_alternatives
 ```
 
+#### Virtual Environment
+
+The tool can be installed system-wide or in a dedicated [virtual environment](https://docs.python.org/3/library/venv.html). The BPF Python package of BCC is not available via `pip`, so it has to be copied from the Linux distribution into the virtual environment:
+
+```shell
+cd <installation directory>
+python3 -m venv .venv
+source .venv/bin/activate
+
+# Copy the distribution Python BCC packages into this environment
+cp -av /usr/lib/python3/dist-packages/bcc* $(python -c "import sysconfig; print(sysconfig.get_path('platlib'))")
+
+pip install pg_plan_alternatives
+```
+
+To install the latest development snapshot, use `pip install git+https://github.com/jnidzwetzki/pg_plan_alternatives`. Want to work on the tool itself? See [CONTRIBUTING.md](https://github.com/jnidzwetzki/pg_plan_alternatives/blob/main/CONTRIBUTING.md) for the development setup.
+
 ## PostgreSQL Build
 The software is tested with PostgreSQL versions 17, 18, and 19: with debug builds, optimized builds (`-O2`), and the packages of [apt.postgresql.org](https://wiki.postgresql.org/wiki/Apt) on x86_64 and arm64.
 
@@ -585,22 +602,6 @@ Known limitations of production builds:
 * If a parameter is optimized out at an inlined copy, `pg_plan_alternatives` prints a warning at startup. The calls of this copy are traced incompletely (e.g., without the relation OIDs if the `rte` of `set_rel_pathlist` is unknown).
 * Each inlined copy is probed at its entry address only. If the compiler duplicates the code of an inlined copy into several paths, calls on the other paths are not traced.
 * On arm64, uprobes cannot be placed on some instructions. If an inlined copy starts with such an instruction, it is not probed, and a warning is printed at startup.
-
-## Developer Notes
-### Installation
-
-The tool can be installed system-wide or in a dedicated [virtual environment](https://docs.python.org/3/library/venv.html). To create and install the tools in such a virtual environment, the following steps must be performed. To install the tools system-wide, these steps can be skipped.
-
-```shell
-cd <installation directory>
-python3 -m venv .venv
-source .venv/bin/activate
-
-# Copy the distribution Python BCC packages into this environment
-cp -av /usr/lib/python3/dist-packages/bcc* $(python -c "import sysconfig; print(sysconfig.get_path('platlib'))")
-
-pip install -r requirements_dev.txt
-```
 
 ## 📝 License
 
