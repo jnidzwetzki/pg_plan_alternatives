@@ -47,6 +47,24 @@ class BPFHelper:
             return f.read()
 
     @staticmethod
+    def subpath_tag_offsets(subpath_offsets: dict[str, int]) -> dict[int, int]:
+        """Map Path struct tags to the offset of their child ``Path *``.
+
+        ``subpath_offsets`` maps a Path struct name (e.g. ``MaterialPath``) to
+        the offset of its child pointer. The result is keyed by the node tag
+        (``T_MaterialPath``) from the loaded nodetags.h and is used to fill the
+        ``subpath_offsets`` BPF map. Structs without a node tag are skipped.
+        """
+        result: dict[int, int] = {}
+        for struct_name, offset in subpath_offsets.items():
+            try:
+                node_tag = NodeTagHelper.value_from_name(f"T_{struct_name}")
+            except ValueError:
+                continue
+            result[node_tag] = offset
+        return result
+
+    @staticmethod
     def attach_uprobes(bpf, binary_path, functions):
         """
         Attach uprobes to the specified functions
@@ -70,9 +88,6 @@ class DwarfOffsetHelper:
         "OFFSET_PATH_ROWS": ("Path", "rows"),
         "OFFSET_PATH_STARTUP_COST": ("Path", "startup_cost"),
         "OFFSET_PATH_TOTAL_COST": ("Path", "total_cost"),
-        "OFFSET_PROJECTIONPATH_SUBPATH": ("ProjectionPath", "subpath"),
-        "OFFSET_SORTPATH_SUBPATH": ("SortPath", "subpath"),
-        "OFFSET_AGGPATH_SUBPATH": ("AggPath", "subpath"),
         "OFFSET_RELOPTINFO_RELID": ("RelOptInfo", "relid"),
         "OFFSET_JOINPATH_JOINTYPE": ("JoinPath", "jointype"),
         "OFFSET_JOINPATH_OUTERJOINPATH": ("JoinPath", "outerjoinpath"),
@@ -80,6 +95,39 @@ class DwarfOffsetHelper:
         "OFFSET_RANGETBLENTRY_RTEKIND": ("RangeTblEntry", "rtekind"),
         "OFFSET_RANGETBLENTRY_RELID": ("RangeTblEntry", "relid"),
     }
+
+    # Single-child wrapper paths: struct name -> chain of (struct, member)
+    # whose offsets are summed to locate the child ``Path *``. The set of
+    # structs differs between PostgreSQL versions, so missing ones are skipped.
+    SUBPATH_FIELDS: ClassVar[dict[str, tuple[tuple[str, str], ...]]] = {
+        "AggPath": (("AggPath", "subpath"),),
+        "GatherMergePath": (("GatherMergePath", "subpath"),),
+        "GatherPath": (("GatherPath", "subpath"),),
+        "GroupPath": (("GroupPath", "subpath"),),
+        "GroupingSetsPath": (("GroupingSetsPath", "subpath"),),
+        "IncrementalSortPath": (
+            ("IncrementalSortPath", "spath"),
+            ("SortPath", "subpath"),
+        ),
+        "LimitPath": (("LimitPath", "subpath"),),
+        "LockRowsPath": (("LockRowsPath", "subpath"),),
+        "MaterialPath": (("MaterialPath", "subpath"),),
+        "MemoizePath": (("MemoizePath", "subpath"),),
+        "ProjectSetPath": (("ProjectSetPath", "subpath"),),
+        "ProjectionPath": (("ProjectionPath", "subpath"),),
+        "SortPath": (("SortPath", "subpath"),),
+        "SubqueryScanPath": (("SubqueryScanPath", "subpath"),),
+        "UniquePath": (("UniquePath", "subpath"),),
+        "UpperUniquePath": (("UpperUniquePath", "subpath"),),
+        "WindowAggPath": (("WindowAggPath", "subpath"),),
+    }
+
+    SUBPATH_PREFIX = "SUBPATH_"
+    JOINTYPE_PREFIX = "JOINTYPE_"
+
+    # Bump when the set of cached keys changes so old caches are re-extracted.
+    CACHE_VERSION_KEY = "CACHE_VERSION"
+    CACHE_VERSION = 2
 
     CACHE_FILE = ".pg_dwarf_cache"
 
@@ -110,7 +158,10 @@ class DwarfOffsetHelper:
                 for macro_name in cls.REQUIRED_FIELDS
                 if macro_name not in normalized
             ]
-            if not missing_from_cache:
+            if (
+                not missing_from_cache
+                and normalized.get(cls.CACHE_VERSION_KEY) == cls.CACHE_VERSION
+            ):
                 return (normalized, True)
 
         with open(binary_path, "rb") as binary_fh:
@@ -120,9 +171,12 @@ class DwarfOffsetHelper:
                     f"Binary does not contain DWARF debug info: {binary_path}"
                 )
             dwarf_info = elf_file.get_dwarf_info()
-            struct_members = cls._load_struct_member_offsets(dwarf_info)
+            struct_members, enums = cls._load_dwarf_types(dwarf_info)
 
         offsets = cls.map_required_offsets(struct_members)
+        offsets.update(cls.map_subpath_offsets(struct_members))
+        offsets.update(cls.map_join_types(enums))
+        offsets[cls.CACHE_VERSION_KEY] = cls.CACHE_VERSION
 
         cache_data[cache_key] = offsets
         cls._save_cache(cache_data)
@@ -152,11 +206,64 @@ class DwarfOffsetHelper:
         return offsets
 
     @classmethod
+    def map_subpath_offsets(
+        cls, struct_members: dict[str, dict[str, int]]
+    ) -> dict[str, int]:
+        """Resolve the child pointer offset of every known single-child Path.
+
+        Returns ``{"SUBPATH_<Struct>": offset}``; structs (or members) missing
+        from the binary are skipped.
+        """
+        offsets: dict[str, int] = {}
+        for path_struct, chain in cls.SUBPATH_FIELDS.items():
+            total = 0
+            for struct_name, field_name in chain:
+                value = struct_members.get(struct_name, {}).get(field_name)
+                if value is None:
+                    break
+                total += value
+            else:
+                offsets[f"{cls.SUBPATH_PREFIX}{path_struct}"] = total
+        return offsets
+
+    @classmethod
+    def map_join_types(cls, enums: dict[str, dict[str, int]]) -> dict[str, int]:
+        """Map the JoinType enumerators to ``{"JOINTYPE_<NAME>": value}``."""
+        join_types = enums.get("JoinType")
+        if not join_types:
+            raise ValueError("Unable to resolve the JoinType enum from DWARF")
+        return {
+            f"{cls.JOINTYPE_PREFIX}{name}": value for name, value in join_types.items()
+        }
+
+    @classmethod
+    def subpath_offsets(cls, offsets: dict[str, int]) -> dict[str, int]:
+        """Return ``{struct_name: subpath offset}`` from resolved offsets."""
+        prefix = cls.SUBPATH_PREFIX
+        return {
+            name[len(prefix) :]: value
+            for name, value in offsets.items()
+            if name.startswith(prefix)
+        }
+
+    @classmethod
+    def join_type_names(cls, offsets: dict[str, int]) -> dict[int, str]:
+        """Return ``{value: name}`` of the JoinType enum from resolved offsets."""
+        prefix = cls.JOINTYPE_PREFIX
+        return {
+            value: name[len(prefix) :]
+            for name, value in offsets.items()
+            if name.startswith(prefix)
+        }
+
+    @classmethod
     def offsets_to_defines(cls, offsets: dict[str, int]) -> str:
         """Convert resolved offsets into C #define statements."""
         lines: list[str] = []
         for macro_name in cls.REQUIRED_FIELDS:
             lines.append(f"#define {macro_name} {offsets[macro_name]}")
+        join_types = cls.join_type_names(offsets)
+        lines.append(f"#define JOIN_TYPE_MAX {max(join_types)}")
         return "\n".join(lines) + "\n"
 
     @staticmethod
@@ -206,12 +313,23 @@ class DwarfOffsetHelper:
         return result
 
     @classmethod
-    def _load_struct_member_offsets(cls, dwarf_info: Any) -> dict[str, dict[str, int]]:
-        """Load all named struct member offsets from DWARF CUs."""
+    def _load_dwarf_types(
+        cls, dwarf_info: Any
+    ) -> tuple[dict[str, dict[str, int]], dict[str, dict[str, int]]]:
+        """Load struct member offsets and enumerators from DWARF CUs.
+
+        Returns ``(structs, enums)``: ``{struct: {member: offset}}`` and
+        ``{enum: {enumerator: value}}``.
+        """
         result: dict[str, dict[str, int]] = {}
+        enums: dict[str, dict[str, int]] = {}
 
         for cu in dwarf_info.iter_CUs():
             for die in cu.iter_DIEs():
+                if die.tag == "DW_TAG_enumeration_type":
+                    cls._collect_enum(die, enums)
+                    continue
+
                 if die.tag != "DW_TAG_structure_type":
                     continue
 
@@ -246,7 +364,30 @@ class DwarfOffsetHelper:
                 if existing is None or len(fields) > len(existing):
                     result[struct_name] = fields
 
-        return result
+        return result, enums
+
+    @classmethod
+    def _collect_enum(cls, die: Any, enums: dict[str, dict[str, int]]) -> None:
+        """Record the enumerators of a named DW_TAG_enumeration_type DIE."""
+        name_attr = die.attributes.get("DW_AT_name")
+        if name_attr is None:
+            return
+
+        values: dict[str, int] = {}
+        for child in die.iter_children():
+            if child.tag != "DW_TAG_enumerator":
+                continue
+            child_name = child.attributes.get("DW_AT_name")
+            child_value = child.attributes.get("DW_AT_const_value")
+            if child_name is None or child_value is None:
+                continue
+            if not isinstance(child_value.value, int):
+                continue
+            values[cls._decode_name(child_name.value)] = int(child_value.value)
+
+        enum_name = cls._decode_name(name_attr.value)
+        if values and len(values) > len(enums.get(enum_name, {})):
+            enums[enum_name] = values
 
     @classmethod
     def _cache_file_path(cls) -> Path:

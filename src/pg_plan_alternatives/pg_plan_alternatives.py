@@ -51,20 +51,6 @@ class TraceEvents(IntEnum):
     CREATE_PLAN = auto()
 
 
-class JoinType(IntEnum):
-    """PostgreSQL JoinType enum"""
-
-    JOIN_INNER = 0
-    JOIN_LEFT = 1
-    JOIN_FULL = 2
-    JOIN_RIGHT = 3
-    JOIN_SEMI = 4
-    JOIN_ANTI = 5
-    JOIN_RIGHT_ANTI = 6
-    JOIN_UNIQUE_OUTER = 7
-    JOIN_UNIQUE_INNER = 8
-
-
 parser = argparse.ArgumentParser(
     description="PostgreSQL Plan Alternatives Tracer - Shows all query plans considered during planning",
     formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -131,6 +117,8 @@ class PlanAlternativesTracer:
         self.output_file = None
         self.plans_by_query = {}
         self.query_counter = 0
+        # JoinType value -> name, resolved from DWARF (differs per PG version)
+        self.join_type_names = {}
 
     def __del__(self):
         if self.output_file:
@@ -161,15 +149,12 @@ class PlanAlternativesTracer:
         # Replace __DEFINES__ with enum definitions
         defines = BPFHelper.enum_to_defines(TraceEvents, "EVENT_")
 
-        # Inject selected NodeTag values used by BPF-side path decoding.
+        # Inject the JoinPath struct tags used by BPF-side path decoding.
         # Missing tags are assigned a sentinel that cannot match real NodeTags.
         nodetag_names = [
-            "T_NestLoop",
-            "T_MergeJoin",
-            "T_HashJoin",
-            "T_Result",
-            "T_Sort",
-            "T_Agg",
+            "T_NestPath",
+            "T_MergePath",
+            "T_HashPath",
         ]
         for nodetag_name in nodetag_names:
             try:
@@ -198,6 +183,8 @@ class PlanAlternativesTracer:
         offset_defines = DwarfOffsetHelper.offsets_to_defines(offsets)
         bpf_code = bpf_code.replace("__OFFSETS__", offset_defines)
 
+        self.join_type_names = DwarfOffsetHelper.join_type_names(offsets)
+
         self.log("BPF program code prepared")
         if cache_hit:
             self.log("DWARF offsets loaded from cache (.pg_dwarf_cache)")
@@ -210,6 +197,14 @@ class PlanAlternativesTracer:
 
         # Initialize BPF and compile the program optimized for size
         self.bpf = BPF(text=bpf_code, cflags=["-O2", "-Os"])
+
+        # Tell the BPF program where single-child paths keep their subpath
+        subpath_table = self.bpf["subpath_offsets"]
+        tag_offsets = BPFHelper.subpath_tag_offsets(
+            DwarfOffsetHelper.subpath_offsets(offsets)
+        )
+        for node_tag, offset in tag_offsets.items():
+            subpath_table[subpath_table.Key(node_tag)] = subpath_table.Leaf(offset)
 
         # Attach uprobes
         self.log(f"Attaching to binary: {self.args.exec}")
@@ -244,10 +239,6 @@ class PlanAlternativesTracer:
         """Handle a plan event from BPF"""
         event = self.bpf["planevents"].event(data)
 
-        print(
-            f"Received event: PID={event.pid}, Type={TraceEvents(event.event_type).name}, PathType={NodeTagHelper.name_from_value(event.path_type)}"
-        )  # Debug log
-
         # Filter by PID if specified
         if self.args.pids and event.pid not in self.args.pids:
             return
@@ -275,10 +266,9 @@ class PlanAlternativesTracer:
         path_type_str = NodeTagHelper.name_from_value(event.path_type)
 
         if path_type_str in self.JOIN_PATH_TYPES:
-            try:
-                join_type_str = JoinType(event.join_type).name
-            except ValueError:
-                join_type_str = f"Unknown({event.join_type})"
+            join_type_str = self.join_type_names.get(
+                event.join_type, f"Unknown({event.join_type})"
+            )
         else:
             join_type_str = "N/A"
 
@@ -363,6 +353,15 @@ class PlanAlternativesTracer:
 
         # CREATE_PLAN child paths are emitted directly by eBPF probe.
 
+    def report_truncated_create_plans(self):
+        """Log how many chosen plan trees were too large to trace completely."""
+        truncated = self.bpf["create_plan_truncated"][0].value
+        if truncated:
+            self.log(
+                f"Warning: {truncated} chosen plan tree(s) exceeded the traversal "
+                "limit; their CREATE_PLAN events are incomplete"
+            )
+
     def run(self):
         """Main run loop"""
         # Open output file if specified
@@ -394,6 +393,7 @@ class PlanAlternativesTracer:
                 self.bpf.perf_buffer_poll()
         except KeyboardInterrupt:
             self.log("\nDetaching...")
+            self.report_truncated_create_plans()
         finally:
             if self.output_file:
                 try:

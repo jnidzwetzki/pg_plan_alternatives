@@ -47,6 +47,10 @@ typedef struct PlanEvent {
 
 BPF_PERF_OUTPUT(planevents);
 
+// Struct tag (Path.type) of a single-child path (e.g. T_MaterialPath) -> offset
+// of its child Path pointer. Filled from user space with offsets from DWARF.
+BPF_HASH(subpath_offsets, u32, u32, 64);
+
 // Per-CPU event storage to avoid exceeding the 512-byte BPF stack limit.
 BPF_PERCPU_ARRAY(plan_event_scratch, PlanEvent, 1);
 
@@ -60,14 +64,21 @@ typedef struct RelMetaKey {
   u64 rel_ptr;
 } RelMetaKey;
 
-BPF_HASH(relmeta_by_relptr, RelMetaKey, RelMeta, 8192);
+// LRU so the map never fills up on long traces; RelOptInfo memory is reused
+// across queries, so old entries are worthless anyway.
+BPF_TABLE("lru_hash", RelMetaKey, RelMeta, relmeta_by_relptr, 8192);
 
-// Reduce max depth of create_plan traversal to avoid unbounded loops on complex
-// plans.
-#define MAX_CREATE_PLAN_NODES 12
+// Upper bound for the number of nodes visited by the create_plan traversal.
+// The verifier walks every loop iteration; 32 already exceeds its complexity
+// limit (kernel 7.3), so keep some headroom. Larger trees are counted in
+// create_plan_truncated.
+#define MAX_CREATE_PLAN_NODES 24
 
 // Per-CPU stack storage for CREATE_PLAN path traversal (stores Path* as u64).
 BPF_PERCPU_ARRAY(create_plan_stack, u64, MAX_CREATE_PLAN_NODES);
+
+// Number of create_plan traversals that hit MAX_CREATE_PLAN_NODES.
+BPF_ARRAY(create_plan_truncated, u64, 1);
 
 static __always_inline int create_plan_stack_set(u32 idx, void *path_ptr) {
   u64 *slot = create_plan_stack.lookup(&idx);
@@ -212,34 +223,18 @@ static int fill_plan_event_from_path(void *path, PlanEvent *event,
   fill_rel_identity_from_path(path, &event->parent_relid, &event->relid);
 
   // Child-path fields
-  // Decode according to the concrete path node type to avoid interpreting
-  // unrelated layouts as JoinPath.
+  // Decode according to the concrete path struct (Path.type), not the plan
+  // node (Path.pathtype): e.g. ProjectionPath, GroupResultPath and
+  // MinMaxAggPath all share pathtype T_Result but have different layouts.
   u32 join_type = 0;
   void *outer = 0;
   void *inner = 0;
 
   // Unary wrappers: expose subpath through outer_path_ptr for lineage.
-  if (event->path_type == NODETAG_T_Result) {
-    bpf_probe_read_user(&outer, sizeof(outer),
-                        path + OFFSET_PROJECTIONPATH_SUBPATH);
-    event->outer_path_ptr = (u64)outer;
-    if (outer) {
-      bpf_probe_read_user(&event->outer_path_type, sizeof(u32),
-                          outer + OFFSET_PATH_PATHTYPE);
-      fill_rel_identity_from_path(outer, &event->outer_relid,
-                                  &event->outer_rel_oid);
-    }
-  } else if (event->path_type == NODETAG_T_Sort) {
-    bpf_probe_read_user(&outer, sizeof(outer), path + OFFSET_SORTPATH_SUBPATH);
-    event->outer_path_ptr = (u64)outer;
-    if (outer) {
-      bpf_probe_read_user(&event->outer_path_type, sizeof(u32),
-                          outer + OFFSET_PATH_PATHTYPE);
-      fill_rel_identity_from_path(outer, &event->outer_relid,
-                                  &event->outer_rel_oid);
-    }
-  } else if (event->path_type == NODETAG_T_Agg) {
-    bpf_probe_read_user(&outer, sizeof(outer), path + OFFSET_AGGPATH_SUBPATH);
+  u32 node_tag = event->path_node_type;
+  u32 *subpath_off = subpath_offsets.lookup(&node_tag);
+  if (subpath_off) {
+    bpf_probe_read_user(&outer, sizeof(outer), path + *subpath_off);
     event->outer_path_ptr = (u64)outer;
     if (outer) {
       bpf_probe_read_user(&event->outer_path_type, sizeof(u32),
@@ -249,10 +244,10 @@ static int fill_plan_event_from_path(void *path, PlanEvent *event,
     }
   }
 
-  // JoinPath-style binary nodes.
-  if (event->parent_relid == 0 && (event->path_type == NODETAG_T_NestLoop ||
-                                   event->path_type == NODETAG_T_MergeJoin ||
-                                   event->path_type == NODETAG_T_HashJoin)) {
+  // JoinPath-based binary nodes (NestPath, MergePath, HashPath).
+  if (event->path_node_type == NODETAG_T_NestPath ||
+      event->path_node_type == NODETAG_T_MergePath ||
+      event->path_node_type == NODETAG_T_HashPath) {
     bpf_probe_read_user(&join_type, sizeof(join_type),
                         path + OFFSET_JOINPATH_JOINTYPE);
     bpf_probe_read_user(&outer, sizeof(outer),
@@ -263,7 +258,7 @@ static int fill_plan_event_from_path(void *path, PlanEvent *event,
     event->outer_path_ptr = (u64)outer;
     event->inner_path_ptr = (u64)inner;
 
-    if (join_type <= 8) {
+    if (join_type <= JOIN_TYPE_MAX) {
       event->join_type = join_type;
       if (outer) {
         bpf_probe_read_user(&event->outer_path_type, sizeof(u32),
@@ -373,8 +368,13 @@ int bpf_set_rel_pathlist(struct pt_regs *ctx) {
   bpf_probe_read_user(&rtekind, sizeof(rtekind),
                       rte + OFFSET_RANGETBLENTRY_RTEKIND);
 
-  // RTE_RELATION = 0
+  RelMetaKey rel_ptr_key = {};
+  rel_ptr_key.pid = bpf_get_current_pid_tgid();
+  rel_ptr_key.rel_ptr = (u64)rel;
+
+  // RTE_RELATION = 0. Drop any stale mapping of a reused RelOptInfo pointer.
   if (rtekind != 0) {
+    relmeta_by_relptr.delete(&rel_ptr_key);
     return 0;
   }
 
@@ -382,10 +382,6 @@ int bpf_set_rel_pathlist(struct pt_regs *ctx) {
   meta.rti = rti;
   bpf_probe_read_user(&meta.rel_oid, sizeof(meta.rel_oid),
                       rte + OFFSET_RANGETBLENTRY_RELID);
-
-  RelMetaKey rel_ptr_key = {};
-  rel_ptr_key.pid = bpf_get_current_pid_tgid();
-  rel_ptr_key.rel_ptr = (u64)rel;
   relmeta_by_relptr.update(&rel_ptr_key, &meta);
 
   return 0;
@@ -403,6 +399,7 @@ int bpf_create_plan(struct pt_regs *ctx) {
 
   // Bounded DFS over selected path tree.
   int sp = 0;
+  int truncated = 0;
 
   create_plan_stack_set(sp, path);
   sp++;
@@ -436,14 +433,28 @@ int bpf_create_plan(struct pt_regs *ctx) {
 
     planevents.perf_submit(ctx, event, sizeof(PlanEvent));
 
-    if (outer_path && sp < MAX_CREATE_PLAN_NODES) {
-      create_plan_stack_set((u32)sp, outer_path);
-      sp++;
+    if (outer_path) {
+      if (sp < MAX_CREATE_PLAN_NODES) {
+        create_plan_stack_set((u32)sp, outer_path);
+        sp++;
+      } else {
+        truncated = 1;
+      }
     }
-    if (inner_path && sp < MAX_CREATE_PLAN_NODES) {
-      create_plan_stack_set((u32)sp, inner_path);
-      sp++;
+    if (inner_path) {
+      if (sp < MAX_CREATE_PLAN_NODES) {
+        create_plan_stack_set((u32)sp, inner_path);
+        sp++;
+      } else {
+        truncated = 1;
+      }
     }
+  }
+
+  // Nodes left on the stack were never visited.
+  if (truncated || sp > 0) {
+    u32 zero = 0;
+    create_plan_truncated.increment(zero);
   }
 
   return 0;
