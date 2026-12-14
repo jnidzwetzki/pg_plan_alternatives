@@ -24,26 +24,27 @@ from pg_plan_alternatives.helper import (
     LostEventsReporter,
     NodeTagHelper,
 )
+from pg_plan_alternatives.probes import Probe, ProbeSites
 
 EXAMPLES = """
 usage examples:
 # Trace PostgreSQL binary and output all considered plans
-pg_plan_alternatives -x /usr/lib/postgresql/16/bin/postgres -n /path/to/nodetags.h
+pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres
 
 # Trace specific PID
-pg_plan_alternatives -x /usr/lib/postgresql/16/bin/postgres -p 1234 -n /path/to/nodetags.h
+pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234
 
 # Trace multiple PIDs
-pg_plan_alternatives -x /usr/lib/postgresql/16/bin/postgres -p 1234 -p 5678 -n /path/to/nodetags.h
+pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -p 5678
 
 # Output in JSON format
-pg_plan_alternatives -x /usr/lib/postgresql/16/bin/postgres -p 1234 -j -n /path/to/nodetags.h
+pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -j
 
 # Write output to file
-pg_plan_alternatives -x /usr/lib/postgresql/16/bin/postgres -p 1234 -o plans.json -n /path/to/nodetags.h
+pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -o plans.json
 
 # Be verbose
-pg_plan_alternatives -x /usr/lib/postgresql/16/bin/postgres -p 1234 -v -n /path/to/nodetags.h
+pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -v
 """
 
 
@@ -52,6 +53,29 @@ class TraceEvents(IntEnum):
 
     ADD_PATH = auto()
     CREATE_PLAN = auto()
+
+
+# The traced functions. The parameters are read from the locations given by
+# the DWARF debug information at copies without symbol (e.g., inlined copies).
+PROBES = (
+    # set_rel_pathlist(PlannerInfo *root, RelOptInfo *rel, Index rti,
+    #                  RangeTblEntry *rte)
+    Probe(
+        "set_rel_pathlist",
+        "bpf_set_rel_pathlist",
+        "allpaths.c",
+        (("rel", "void *"), ("rti", "u32"), ("rte", "void *")),
+    ),
+    # add_path(RelOptInfo *parent_rel, Path *new_path)
+    Probe(
+        "add_path",
+        "bpf_add_path",
+        "pathnode.c",
+        (("parent_rel", "void *"), ("new_path", "void *")),
+    ),
+    # create_plan(PlannerInfo *root, Path *best_path)
+    Probe("create_plan", "bpf_create_plan", "createplan.c", (("best_path", "void *"),)),
+)
 
 
 parser = argparse.ArgumentParser(
@@ -88,14 +112,6 @@ parser.add_argument(
     help="the path to the PostgreSQL binary",
 )
 parser.add_argument(
-    "-n",
-    "--nodetags",
-    type=str,
-    required=True,
-    metavar="PATH",
-    help="path to nodetags.h file (required)",
-)
-parser.add_argument(
     "-o",
     "--output",
     type=str,
@@ -124,6 +140,8 @@ class PlanAlternativesTracer:
         self.query_counter = 0
         # JoinType value -> name, resolved from DWARF (differs per PG version)
         self.join_type_names = {}
+        # The probes of the traced functions (see setup_bpf)
+        self.probe_sites = None
 
     def __del__(self):
         if self.output_file:
@@ -142,6 +160,41 @@ class PlanAlternativesTracer:
         else:
             print(message)
 
+    def load_dwarf_offsets(self):
+        """
+        Resolve the struct offsets, the JoinType enum, and the node tags from
+        the DWARF debug information
+        """
+        try:
+            offsets, cache_hit = (
+                DwarfOffsetHelper.extract_offsets_from_binary_with_source(
+                    self.args.exec
+                )
+            )
+        except (FileNotFoundError, RuntimeError, ValueError) as e:
+            print(f"Error extracting DWARF offsets: {e}", file=sys.stderr)
+            print(
+                "Make sure DWARF debug information is available for the "
+                "PostgreSQL binary",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
+        if cache_hit:
+            self.log("DWARF offsets loaded from cache (.pg_dwarf_cache)")
+        else:
+            self.log("DWARF offsets extracted from binary and cached (.pg_dwarf_cache)")
+
+        if self.args.verbose:
+            for key, value in offsets.items():
+                if not key.startswith(DwarfOffsetHelper.NODETAG_PREFIX):
+                    self.log(f"DWARF offset {key}={value}")
+
+        NodeTagHelper.load_from_values(DwarfOffsetHelper.node_tags(offsets))
+
+        self.join_type_names = DwarfOffsetHelper.join_type_names(offsets)
+        return offsets
+
     def setup_bpf(self):
         """Setup BPF program"""
         self.log(
@@ -150,6 +203,8 @@ class PlanAlternativesTracer:
 
         # Read BPF C code
         bpf_code = BPFHelper.read_bpf_code("pg_plan_alternatives.c")
+
+        offsets = self.load_dwarf_offsets()
 
         # Replace __DEFINES__ with enum definitions
         defines = BPFHelper.enum_to_defines(TraceEvents, "EVENT_")
@@ -170,35 +225,21 @@ class PlanAlternativesTracer:
 
         bpf_code = bpf_code.replace("__DEFINES__", defines)
 
-        # Resolve struct offsets from DWARF debug information
-        try:
-            offsets, cache_hit = (
-                DwarfOffsetHelper.extract_offsets_from_binary_with_source(
-                    self.args.exec
-                )
-            )
-        except (FileNotFoundError, RuntimeError, ValueError) as e:
-            print(f"Error extracting DWARF offsets: {e}", file=sys.stderr)
-            print(
-                "Make sure the PostgreSQL binary contains DWARF debug symbols",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-
         offset_defines = DwarfOffsetHelper.offsets_to_defines(offsets)
         bpf_code = bpf_code.replace("__OFFSETS__", offset_defines)
 
-        self.join_type_names = DwarfOffsetHelper.join_type_names(offsets)
+        # Find the copies of the traced functions that are not covered by a
+        # probe on their symbol (e.g., inlined copies in optimized builds)
+        self.probe_sites = ProbeSites(self.args.exec, self.args.verbose)
+        try:
+            site_probes = self.probe_sites.resolve(PROBES)
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+
+        bpf_code = bpf_code.replace("__SITE_PROBES__", site_probes)
 
         self.log("BPF program code prepared")
-        if cache_hit:
-            self.log("DWARF offsets loaded from cache (.pg_dwarf_cache)")
-        else:
-            self.log("DWARF offsets extracted from binary and cached (.pg_dwarf_cache)")
-
-        if self.args.verbose:
-            for key, value in offsets.items():
-                self.log(f"DWARF offset {key}={value}")
 
         # Initialize BPF and compile the program optimized for size
         try:
@@ -225,21 +266,12 @@ class PlanAlternativesTracer:
         # Attach uprobes
         self.log(f"Attaching to binary: {self.args.exec}")
 
-        functions = [
-            ("set_rel_pathlist", "bpf_set_rel_pathlist"),
-            ("add_path", "bpf_add_path"),
-            ("create_plan", "bpf_create_plan"),
-        ]
-
         try:
-            BPFHelper.attach_uprobes(self.bpf, self.args.exec, functions)
+            self.probe_sites.attach(self.bpf, PROBES)
             self.log("Successfully attached uprobes")
-        except (OSError, RuntimeError) as e:
+        except Exception as e:
+            # BCC raises a plain Exception if a probe cannot be attached
             print(f"Error attaching uprobes: {e}", file=sys.stderr)
-            print(
-                "Make sure the PostgreSQL binary has debug symbols and the functions exist",
-                file=sys.stderr,
-            )
             sys.exit(1)
 
         # Receive the events via the ring buffer
@@ -432,17 +464,6 @@ def main():
     # Check if binary exists
     if not os.path.exists(args.exec):
         print(f"Error: Binary not found: {args.exec}", file=sys.stderr)
-        sys.exit(1)
-
-    # Check nodetags file exists and load it
-    if not os.path.exists(args.nodetags):
-        print(f"Error: nodetags file not found: {args.nodetags}", file=sys.stderr)
-        sys.exit(1)
-
-    try:
-        NodeTagHelper.load_from_file(args.nodetags)
-    except (FileNotFoundError, ValueError) as e:
-        print(f"Error loading nodetags file: {e}", file=sys.stderr)
         sys.exit(1)
 
     # Create tracer and initialize (compile/load BPF and attach probes)

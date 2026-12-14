@@ -53,7 +53,6 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 EXAMPLES=$REPO/examples
 POSTGRES=$PG_DIR/bin/postgres
 [ -x "$POSTGRES" ] || { echo "PostgreSQL binary not found: $POSTGRES" >&2; exit 1; }
-NODETAGS=$("$PG_DIR/bin/pg_config" --includedir-server)/nodes/nodetags.h
 OUT=${OUT:-$(mktemp -d -t pg_plan_alternatives_examples.XXXXXX)}
 mkdir -p "$OUT"
 
@@ -64,7 +63,7 @@ done
 PSQL=("$PG_DIR/bin/psql" -X -q -v ON_ERROR_STOP=1 -d "$DB_URL")
 
 # The tracer runs as root, so keep PATH (e.g., the venv of the tool)
-TRACER=(sudo env "PATH=$PATH" pg_plan_alternatives -x "$POSTGRES" -n "$NODETAGS" -v)
+TRACER=(sudo env "PATH=$PATH" pg_plan_alternatives -x "$POSTGRES" -v)
 
 # Matches the tracer processes, but not a command line that contains this
 # pattern (e.g., the pkill below)

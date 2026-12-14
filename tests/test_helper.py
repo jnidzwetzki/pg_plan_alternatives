@@ -5,7 +5,6 @@ Basic tests for pg_plan_alternatives
 import argparse
 import os
 import tempfile
-import textwrap
 import unittest
 from enum import IntEnum, auto
 from pathlib import Path
@@ -35,18 +34,9 @@ class TestPathTypeHelper(unittest.TestCase):
     """Test PathTypeHelper class"""
 
     def setUp(self):
-        # create a temporary nodetags file with minimal entries used in tests
-        content = textwrap.dedent("""
-            /* nodetags.h */
-            T_Path = 1,
-            T_IndexPath = 2,
-            T_HashPath = 13,
-        """)
-        with tempfile.NamedTemporaryFile("w", delete=False) as tmp:
-            tmp.write(content)
-        self.tmp_name = tmp.name
-        self.addCleanup(os.unlink, self.tmp_name)
-        NodeTagHelper.load_from_file(self.tmp_name)
+        NodeTagHelper.load_from_values(
+            {"T_Path": 1, "T_IndexPath": 2, "T_HashPath": 13}
+        )
 
     def test_path_type_to_str(self):
         """Test path type to string conversion"""
@@ -70,9 +60,38 @@ class TestPathTypeHelper(unittest.TestCase):
         with self.assertRaises(ValueError):
             NodeTagHelper.value_from_name("InvalidPath")
 
+    def test_load_from_values(self):
+        """Node tags from the NodeTag enum of the debug information"""
+        NodeTagHelper.load_from_values({"T_Path": 279, "T_NestPath": 295})
+
+        self.assertEqual(NodeTagHelper.name_from_value(295), "T_NestPath")
+        self.assertEqual(NodeTagHelper.value_from_name("T_Path"), 279)
+
+        # The previously loaded tags are replaced
+        with self.assertRaises(ValueError):
+            NodeTagHelper.value_from_name("T_IndexPath")
+
+        with self.assertRaises(ValueError):
+            NodeTagHelper.load_from_values({})
+
 
 class TestBPFHelper(unittest.TestCase):
     """Test BPFHelper class"""
+
+    def test_symbol_regex(self):
+        """Symbols of functions, renamed by link time optimization as well"""
+        regex = BPFHelper.symbol_regex("set_rel_pathlist")
+
+        for symbol in ("set_rel_pathlist", "set_rel_pathlist.lto_priv.0"):
+            self.assertRegex(symbol, regex)
+
+        for symbol in (
+            "set_rel_pathlist_hook",
+            "set_rel_pathlist.cold",
+            "set_rel_pathlist.part.0",
+            "set_rel_pathlist.isra.0",
+        ):
+            self.assertNotRegex(symbol, regex)
 
     def test_enum_to_defines(self):
         """Test enum to defines conversion"""
@@ -256,21 +275,14 @@ class TestSubpathTagOffsets(unittest.TestCase):
     """Test mapping of subpath offsets to node tags for the BPF map."""
 
     def setUp(self):
-        content = textwrap.dedent("""
-            T_SortPath = 320,
-            T_MaterialPath = 311,
-        """)
-        with tempfile.NamedTemporaryFile("w", delete=False) as tmp:
-            tmp.write(content)
-        self.addCleanup(os.unlink, tmp.name)
-        NodeTagHelper.load_from_file(tmp.name)
+        NodeTagHelper.load_from_values({"T_SortPath": 320, "T_MaterialPath": 311})
 
     def test_tag_offsets(self):
         result = BPFHelper.subpath_tag_offsets(
             {"MaterialPath": 72, "SortPath": 64, "UpperUniquePath": 80}
         )
 
-        # No node tag for UpperUniquePath in nodetags.h: skipped
+        # No node tag for UpperUniquePath: skipped
         self.assertEqual(result, {311: 72, 320: 64})
 
 

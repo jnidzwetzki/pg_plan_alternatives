@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import re
+import resource
 import sys
 from pathlib import Path
 from typing import Any, ClassVar
@@ -16,6 +17,8 @@ from urllib.parse import urlparse
 import psycopg2
 from elftools.dwarf.dwarf_expr import DWARFExprParser
 from elftools.elf.elffile import ELFFile
+
+from pg_plan_alternatives.dwarf_sites import find_debug_info
 
 
 class BPFHelper:
@@ -137,7 +140,7 @@ class BPFHelper:
 
         ``subpath_offsets`` maps a Path struct name (e.g. ``MaterialPath``) to
         the offset of its child pointer. The result is keyed by the node tag
-        (``T_MaterialPath``) from the loaded nodetags.h and is used to fill the
+        (``T_MaterialPath``) from the loaded node tags and is used to fill the
         ``subpath_offsets`` BPF map. Structs without a node tag are skipped.
         """
         result: dict[int, int] = {}
@@ -161,17 +164,47 @@ class BPFHelper:
         bpf[prog_array][ctypes.c_int(index)] = ctypes.c_int(function.fd)
 
     @staticmethod
-    def attach_uprobes(bpf, binary_path, functions):
+    def user_functions_and_addresses(path, regex):
         """
-        Attach uprobes to the specified functions
+        The functions of the binary whose symbol matches the regex as a list of
+        (name, address). BCC also reads the symbols from the separate debug
+        file of the binary (e.g., installed by the -dbgsym packages).
+        """
+        from bcc import BPF  # noqa: PLC0415 (see create_bpf_instance)
 
-        Args:
-            bpf: BPF instance
-            binary_path: Path to the PostgreSQL binary
-            functions: List of tuples (function_name, bpf_function_name)
+        return BPF.get_user_functions_and_addresses(path, regex)
+
+    @staticmethod
+    def symbol_regex(function):
         """
-        for pg_function, bpf_function in functions:
-            bpf.attach_uprobe(name=binary_path, sym=pg_function, fn_name=bpf_function)
+        The regex that matches the symbol of a function. With link time
+        optimization, GCC renames static functions to <function>.lto_priv.<n>,
+        their parameters are unchanged. Other copies are not matched: the
+        parameters of .isra and .constprop clones differ, and .part and .cold
+        copies are not the entry of the function.
+        """
+        return rf"^{re.escape(function)}(\.lto_priv\.\d+)?$"
+
+    @staticmethod
+    def raise_open_files_limit(required):
+        """
+        Each attached probe keeps a file descriptor open (the perf event) and
+        each BPF program one more. Builds that inline a probed function at many
+        places need more probes than the default limit of open files allows,
+        so the soft limit is raised (up to the hard limit) if needed.
+        """
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft == resource.RLIM_INFINITY or soft >= required:
+            return
+
+        if hard != resource.RLIM_INFINITY and hard < required:
+            raise ValueError(
+                f"Attaching the probes needs about {required} open files, but "
+                f"the limit is {hard} (see 'ulimit -n')"
+            )
+
+        new_soft = required if hard == resource.RLIM_INFINITY else hard
+        resource.setrlimit(resource.RLIMIT_NOFILE, (new_soft, hard))
 
 
 class LostEventsReporter:
@@ -271,10 +304,16 @@ class DwarfOffsetHelper:
 
     SUBPATH_PREFIX = "SUBPATH_"
     JOINTYPE_PREFIX = "JOINTYPE_"
+    NODETAG_PREFIX = "NODETAG_"
+
+    # The compile unit of this source file contains all needed types (it
+    # creates all kinds of paths). Reading only this unit is much faster than
+    # reading all units of the binary.
+    TYPES_SOURCE_FILE = "pathnode.c"
 
     # Bump when the set of cached keys changes so old caches are re-extracted.
     CACHE_VERSION_KEY = "CACHE_VERSION"
-    CACHE_VERSION = 2
+    CACHE_VERSION = 3
 
     CACHE_FILE = ".pg_dwarf_cache"
 
@@ -311,24 +350,64 @@ class DwarfOffsetHelper:
             ):
                 return (normalized, True)
 
-        with open(binary_path, "rb") as binary_fh:
-            elf_file = ELFFile(binary_fh)
-            if not elf_file.has_dwarf_info():
-                raise ValueError(
-                    f"Binary does not contain DWARF debug info: {binary_path}"
-                )
-            dwarf_info = elf_file.get_dwarf_info()
-            struct_members, enums = cls._load_dwarf_types(dwarf_info)
+        dwarf_info = cls._open_dwarf_info(binary_path)
 
-        offsets = cls.map_required_offsets(struct_members)
-        offsets.update(cls.map_subpath_offsets(struct_members))
-        offsets.update(cls.map_join_types(enums))
+        # Read the compile unit of TYPES_SOURCE_FILE first, all units if
+        # the types are not found there (e.g., a different compiler)
+        try:
+            units = cls._source_units(dwarf_info, cls.TYPES_SOURCE_FILE)
+            offsets = cls.map_offsets(*cls._load_dwarf_types(units))
+        except ValueError:
+            offsets = cls.map_offsets(
+                *cls._load_dwarf_types(cls._all_units(dwarf_info))
+            )
+
         offsets[cls.CACHE_VERSION_KEY] = cls.CACHE_VERSION
 
         cache_data[cache_key] = offsets
         cls._save_cache(cache_data)
 
         return offsets, False
+
+    @classmethod
+    def _open_dwarf_info(cls, binary_path: str) -> Any:
+        """Open the DWARF debug information of the binary.
+
+        The debug information is searched in the binary itself and in its
+        separate debug file (e.g., installed by the -dbgsym packages of the
+        distributions, see find_debug_info()).
+        """
+        elf_file = find_debug_info(binary_path)
+
+        # find_debug_info() supports the architectures of the call site
+        # resolver only, the offsets can be read on all architectures
+        if elf_file is None:
+            elf_file = ELFFile(open(binary_path, "rb"))  # noqa: SIM115
+            if not elf_file.get_section_by_name(".debug_info"):
+                raise ValueError(
+                    f"No DWARF debug information found for {binary_path}. Install "
+                    "the debug symbols of PostgreSQL (e.g., postgresql-17-dbgsym) "
+                    "or use a build with debug information (-g)"
+                )
+
+        return elf_file.get_dwarf_info()
+
+    @classmethod
+    def map_offsets(
+        cls,
+        struct_members: dict[str, dict[str, int]],
+        enums: dict[str, dict[str, int]],
+    ) -> dict[str, int]:
+        """Map the struct members and enums read from DWARF to the offsets.
+
+        Raises ValueError if a required offset or the JoinType enum is
+        missing.
+        """
+        offsets = cls.map_required_offsets(struct_members)
+        offsets.update(cls.map_subpath_offsets(struct_members))
+        offsets.update(cls.map_join_types(enums))
+        offsets.update(cls.map_node_tags(enums))
+        return offsets
 
     @classmethod
     def map_required_offsets(
@@ -381,6 +460,26 @@ class DwarfOffsetHelper:
             raise ValueError("Unable to resolve the JoinType enum from DWARF")
         return {
             f"{cls.JOINTYPE_PREFIX}{name}": value for name, value in join_types.items()
+        }
+
+    @classmethod
+    def map_node_tags(cls, enums: dict[str, dict[str, int]]) -> dict[str, int]:
+        """Map the NodeTag enumerators to ``{"NODETAG_<T_Name>": value}``."""
+        node_tags = enums.get("NodeTag")
+        if not node_tags:
+            raise ValueError("Unable to resolve the NodeTag enum from DWARF")
+        return {
+            f"{cls.NODETAG_PREFIX}{name}": value for name, value in node_tags.items()
+        }
+
+    @classmethod
+    def node_tags(cls, offsets: dict[str, int]) -> dict[str, int]:
+        """Return ``{name: value}`` of the NodeTag enum from resolved offsets."""
+        prefix = cls.NODETAG_PREFIX
+        return {
+            name[len(prefix) :]: value
+            for name, value in offsets.items()
+            if name.startswith(prefix)
         }
 
     @classmethod
@@ -459,9 +558,53 @@ class DwarfOffsetHelper:
 
         return result
 
+    @staticmethod
+    def _all_units(dwarf_info: Any) -> list[Any]:
+        """All compile units of the debug information.
+
+        Includes the units of the supplementary debug file, if the debug
+        information is compressed with dwz (e.g., the -dbgsym packages of
+        Debian and Ubuntu), which contains types shared by several units.
+        """
+        units = list(dwarf_info.iter_CUs())
+        supplementary = getattr(dwarf_info, "supplementary_dwarfinfo", None)
+        if supplementary is not None:
+            units += list(supplementary.iter_CUs())
+        return units
+
+    @classmethod
+    def _source_units(cls, dwarf_info: Any, source_file: str) -> list[Any]:
+        """The compile units of a source file and the units they import.
+
+        dwz moves types that are used by several compile units into partial
+        units (in the same file or in the supplementary debug file), which
+        the compile units import (DW_TAG_imported_unit).
+        """
+        pending = []
+        for cu in dwarf_info.iter_CUs():
+            name = cu.get_top_DIE().attributes.get("DW_AT_name")
+            if name is not None and (
+                os.path.basename(cls._decode_name(name.value)) == source_file
+            ):
+                pending.append(cu)
+
+        units = {}
+        while pending:
+            cu = pending.pop()
+            key = (id(cu.dwarfinfo), cu.cu_offset)
+            if key in units:
+                continue
+            units[key] = cu
+
+            for die in cu.get_top_DIE().iter_children():
+                if die.tag == "DW_TAG_imported_unit":
+                    pending.append(die.get_DIE_from_attribute("DW_AT_import").cu)
+
+        return list(units.values())
+
     @classmethod
     def _load_dwarf_types(
-        cls, dwarf_info: Any
+        cls, units: Any
     ) -> tuple[dict[str, dict[str, int]], dict[str, dict[str, int]]]:
         """Load struct member offsets and enumerators from DWARF CUs.
 
@@ -471,7 +614,7 @@ class DwarfOffsetHelper:
         result: dict[str, dict[str, int]] = {}
         enums: dict[str, dict[str, int]] = {}
 
-        for cu in dwarf_info.iter_CUs():
+        for cu in units:
             for die in cu.iter_DIEs():
                 if die.tag == "DW_TAG_enumeration_type":
                     cls._collect_enum(die, enums)
@@ -582,49 +725,31 @@ class DwarfOffsetHelper:
 
 class NodeTagHelper:
     """
-    Helper to parse PostgreSQL's generated nodetags.h and provide mappings
+    Mappings between the names and the values of PostgreSQL's node tags
 
-    The path to the `nodetags.h` file must be provided and loaded via
-    `load_from_file()` before the mappings are used.
+    The node tags (the NodeTag enum of the DWARF debug information) must be
+    loaded via `load_from_values()` before the mappings are used.
     """
 
     _name_by_value: ClassVar[dict[int, str]] = {}
     _value_by_name: ClassVar[dict[str, int]] = {}
 
     @staticmethod
-    def load_from_file(filepath):
-        """Parse `nodetags.h` and populate in-memory mappings.
+    def load_from_values(values):
+        """Populate the mappings from ``{name: value}``.
 
-        Raises FileNotFoundError if the file does not exist or ValueError
-        if no tags are parsed.
+        Used with the NodeTag enum of the DWARF debug information. Raises
+        ValueError if no tags are given.
         """
-        if not os.path.exists(filepath):
-            raise FileNotFoundError(f"nodetags file not found: {filepath}")
+        if not values:
+            raise ValueError("No node tags given")
 
         NodeTagHelper._name_by_value.clear()
         NodeTagHelper._value_by_name.clear()
 
-        pattern = re.compile(r"^(T_[A-Za-z0-9_]+)\s*=\s*(\d+)\s*,")
-
-        with open(filepath, encoding="utf-8") as f:
-            for raw in f:
-                line = raw.strip()
-                if (
-                    not line
-                    or line.startswith("/*")
-                    or line.startswith("*")
-                    or line.startswith("//")
-                ):
-                    continue
-                m = pattern.match(line)
-                if m:
-                    name = m.group(1)
-                    val = int(m.group(2))
-                    NodeTagHelper._name_by_value[val] = name
-                    NodeTagHelper._value_by_name[name] = val
-
-        if not NodeTagHelper._name_by_value:
-            raise ValueError(f"No node tags parsed from {filepath}")
+        for name, value in values.items():
+            NodeTagHelper._name_by_value[value] = name
+            NodeTagHelper._value_by_name[name] = value
 
     @staticmethod
     def name_from_value(value):

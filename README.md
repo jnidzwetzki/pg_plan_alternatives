@@ -20,12 +20,13 @@ Key features:
 - **`pg_plan_alternatives`**: eBPF-based tracer that captures all query plans considered during planning
 - **`visualize_plan_graph`**: Creates interactive graph visualizations from trace output
 - Supports PostgreSQL 17, 18, and 19
-- Resolves planner struct offsets and enums (e.g., `JoinType`) automatically from DWARF debug info in the PostgreSQL binary
+- Resolves planner struct offsets and enums (e.g., `JoinType` and `NodeTag`) automatically from the DWARF debug information of PostgreSQL
+- Works with debug builds and (experimental) with production builds, such as the packages of the Linux distributions with their debug symbols
 - JSON output format for easy processing
 - Shows cost estimates (startup and total) for each alternative
 - Highlights which plan was ultimately chosen
 
-**Note:** This tool relies on [eBPF](https://ebpf.io/) (_Extended Berkeley Packet Filter_) technology and requires root privileges to run. The PostgreSQL binary must contain DWARF debug symbols so offsets can be extracted.
+**Note:** This tool relies on [eBPF](https://ebpf.io/) (_Extended Berkeley Packet Filter_) technology and requires root privileges to run. The DWARF debug information of PostgreSQL must be available, either in the binary (a build with `-g`) or as a separate debug symbols package (e.g., `postgresql-17-dbgsym`), see [PostgreSQL Build](#postgresql-build).
 
 > [!IMPORTANT]
 > Early prototype implementation not intended for production use (see limitations below)
@@ -38,12 +39,12 @@ Key features:
 pip install pg_plan_alternatives
 ```
 
-2. Identify your PostgreSQL server binary (e.g., `/usr/lib/postgresql/17/bin/postgres`)
+2. Identify your PostgreSQL server binary (e.g., `/usr/lib/postgresql/17/bin/postgres`) and make sure its debug information is available (e.g., `sudo apt install postgresql-17-dbgsym` for the packages of [apt.postgresql.org](https://wiki.postgresql.org/wiki/Apt), see [PostgreSQL Build](#postgresql-build))
 
 3. Start tracing (requires root privileges):
 
 ```bash
-sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p <PID> -n $(pg_config --includedir-server)/nodes/nodetags.h
+sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p <PID>
 ```
 
 4. Run your queries in PostgreSQL
@@ -56,28 +57,27 @@ sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p <PID> -n $(p
 
 ```bash
 # Trace all PostgreSQL processes using the binary
-sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -n /path/to/nodetags.h
+sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres
 
 # Trace a specific PostgreSQL backend process
-sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -n /path/to/nodetags.h
+sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234
 
 # Trace multiple processes
-sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -p 5678 -n /path/to/nodetags.h
+sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -p 5678
 
 # Output in JSON format
-sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -j -n /path/to/nodetags.h
+sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -j
 
 # Save output to file
-sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -j -o plans.json -n /path/to/nodetags.h
+sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -j -o plans.json
 
 # Verbose mode
-sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -v -n /path/to/nodetags.h
+sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -v
 
 # Use a larger buffer for the events (in MiB, default: 32)
-sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres --buffer-size 128 -n /path/to/nodetags.h
+sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres --buffer-size 128
 ```
 
-*Note:* The path to `nodetags.h` is required to resolve the path type enums to human-readable names. 
 
 ### Creating Visualizations
 
@@ -119,7 +119,7 @@ ANALYZE;
 In the first example, we will run a simple `SELECT` query and trace the planning process to see all the alternatives considered by the optimizer. To capture the planning of this query, we can run the following command:
 
 ```
-$ sudo pg_plan_alternatives -x /home/jan/postgresql-sandbox/bin/REL_18_1_DEBUG/bin/postgres -n $(pg_config --includedir-server)/nodes/nodetags.h
+$ sudo pg_plan_alternatives -x /home/jan/postgresql-sandbox/bin/REL_18_1_DEBUG/bin/postgres
 ```
 
 In another terminal, we execute the query:
@@ -162,7 +162,7 @@ jan2=# EXPLAIN (VERBOSE, ANALYZE) SELECT * FROM test1;
 To visualize the alternatives, we can save the trace output to a JSON file and then create an SVG graph:
 
 ```
-$ sudo pg_plan_alternatives -x /home/jan/postgresql-sandbox/bin/REL_18_1_DEBUG/bin/postgres -n $(pg_config --includedir-server)/nodes/nodetags.h -j -o examples/select.json
+$ sudo pg_plan_alternatives -x /home/jan/postgresql-sandbox/bin/REL_18_1_DEBUG/bin/postgres -j -o examples/select.json
 ```
 
 From this JSON file, we can generate a graph visualization. The `--db-url` option allows the tool to connect to the database and resolve OIDs to human-readable table names, which makes the graph easier to understand.
@@ -483,6 +483,8 @@ Key instrumented functions:
 - **`create_plan()`**: Called when the chosen plan is converted to an execution plan
 - **`set_rel_pathlist()`**: Called for each base relation; used to map `RelOptInfo` pointers to relation OIDs
 
+The functions are probed on their symbols and, if the debug information lists further copies (e.g., inlined copies in optimized builds), at these copies as well (see [Production Builds](#production-builds-experimental)).
+
 ### Path Detection Algorithm
 
 The main challenge of this tool is reconstructing path relationships (for example, determining which paths are children of a join path) from `add_path()` and `create_plan()` events.
@@ -528,7 +530,8 @@ The implementation uses pointer-based tracking plus timestamp/type disambiguatio
 
 ## ⚠️ Known Limitations
 - Only some node types are currently supported. Paths with multiple children besides joins (e.g., `T_Append`, `T_MergeAppend`) are not linked to their children.
-- Requires PostgreSQL to be compiled with debug symbols to be able to attach the eBPF uprobes (see below).
+- Requires the DWARF debug information of PostgreSQL, a build with `-g` or the debug symbols package (see [PostgreSQL Build](#postgresql-build)).
+- The support for production builds is experimental (see [Production Builds](#production-builds-experimental)).
 - Partial (parallel) path alternatives are not captured, since the `add_partial_path()` function is not instrumented. A chosen parallel plan is still shown completely, including the paths below `T_Gather`.
 - The chosen plan tree is followed for up to 32 nodes, a limit imposed by the number of eBPF tail calls. Larger trees are truncated; in verbose mode (`-v`), a warning is printed when the tracer is stopped.
 - Path pointers are reused by PostgreSQL (e.g., after a rejected path is freed), so edges are resolved heuristically (see the path detection algorithm above).
@@ -538,7 +541,7 @@ The implementation uses pointer-based tracking plus timestamp/type disambiguatio
 - Linux with eBPF support (kernel 5.8+)
 - Python 3.11+
 - Root privileges (required for eBPF)
-- PostgreSQL 17, 18, or 19 with debug symbols
+- PostgreSQL 17, 18, or 19 with debug information (a build with `-g` or the debug symbols package, e.g., `postgresql-17-dbgsym`)
 - BCC (BPF Compiler Collection)
 - graphviz (for visualization)
 - psycopg2 (required for OID resolution)
@@ -559,9 +562,27 @@ pip install pg_plan_alternatives
 ```
 
 ## PostgreSQL Build
-The software is tested with PostgreSQL versions 17, 18, and 19. In order to be able to attach the _uprobes_ to the functions, they should not to be optimized away (e.g., inlined) during the compilation of PostgreSQL. Otherwise errors like `Unable to locate function XXX` will occur.
+The software is tested with PostgreSQL versions 17, 18, and 19: with debug builds, optimized builds (`-O2`), and the packages of [apt.postgresql.org](https://wiki.postgresql.org/wiki/Apt) on x86_64 and arm64.
 
-It is recommended to compile PostgreSQL with the following CFLAGS: `CFLAGS="-ggdb -Og -g3 -fno-omit-frame-pointer"`.
+`pg_plan_alternatives` reads the layout of the planner structs (e.g. `Path`), the `JoinType` and `NodeTag` enums and the copies of the traced functions from the [DWARF](https://dwarfstd.org/) debug info. It looks in the debug info in the binary itself (if the binary was compiled with `-g`), in `/usr/lib/debug/.build-id/`, and in the file referenced by the `.gnu_debuglink` section. Debug info compressed with `dwz` (as in the debug symbols packages for Debian and Ubuntu) is supported. The struct offsets are cached in the file `.pg_dwarf_cache` in the current directory.
+
+To compile PostgreSQL for development, the following CFLAGS are recommended: `CFLAGS="-ggdb -Og -g3 -fno-omit-frame-pointer"`.
+
+### Production Builds (Experimental)
+
+> [!WARNING]
+> `pg_plan_alternatives` now supports experimental optimized production builds on x86_64 and arm64 (aarch64), such as the packages of the Linux distributions. In these builds, the compiler can inline functions into their callers, and a _uprobe_ on the function symbol will not detect calls to these inlined copies. See [this](https://jnidzwetzki.github.io/2026/12/12/tracing-postgresql-production-builds-ebpf-dwarf.html) blog post for more information.
+
+The binaries of production builds (e.g., the packages of the Linux distributions) are optimized and stripped. To trace them, install the debug symbols of PostgreSQL. For the packages of [apt.postgresql.org](https://wiki.postgresql.org/wiki/Apt), use the following command:
+
+```shell
+sudo apt install postgresql-17-dbgsym
+```
+
+Known limitations of production builds:
+* If a parameter is optimized out at an inlined copy, `pg_plan_alternatives` prints a warning at startup. The calls of this copy are traced incompletely (e.g., without the relation OIDs if the `rte` of `set_rel_pathlist` is unknown).
+* Each inlined copy is probed at its entry address only. If the compiler duplicates the code of an inlined copy into several paths, calls on the other paths are not traced.
+* On arm64, uprobes cannot be placed on some instructions. If an inlined copy starts with such an instruction, it is not probed, and a warning is printed at startup.
 
 ## Developer Notes
 ### Installation
