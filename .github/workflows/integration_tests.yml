@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        psql_version: ['17.7', '18.1']
+        psql_version: ['17.12', '18.7', '19.0']
         python_version: ['3.11', '3.12', '3.13', '3.14']
 
     name: PostgreSQL ${{ matrix.psql_version }} and Python ${{ matrix.python_version }} integration test

@@ -19,7 +19,7 @@ PostgreSQL uses a cost-based optimizer to determine the most efficient way to ex
 Key features:
 - **`pg_plan_alternatives`**: eBPF-based tracer that captures all query plans considered during planning
 - **`visualize_plan_graph`**: Creates interactive graph visualizations from trace output
-- Supports PostgreSQL 17 and 18
+- Supports PostgreSQL 17, 18, and 19
 - Resolves planner struct offsets and enums (e.g., `JoinType`) automatically from DWARF debug info in the PostgreSQL binary
 - JSON output format for easy processing
 - Shows cost estimates (startup and total) for each alternative
@@ -505,7 +505,7 @@ The implementation uses pointer-based tracking plus timestamp/type disambiguatio
 
 3. **Record the selected plan (`create_plan`)**
       - `CREATE_PLAN` events carry the same pointer fields.
-      - A bounded DFS in BPF walks the selected path tree through join inputs and single-child paths (up to 24 nodes, see limitations).
+      - A bounded DFS in BPF walks the selected path tree through join inputs and single-child paths (up to 32 nodes, see limitations).
 
 4. **Build user-space candidate sets**
       - The visualizer indexes candidates by `(pid, path_ptr)` and stores `(timestamp, node_id, path_type)`.
@@ -530,7 +530,7 @@ The implementation uses pointer-based tracking plus timestamp/type disambiguatio
 - Only some node types are currently supported. Paths with multiple children besides joins (e.g., `T_Append`, `T_MergeAppend`) are not linked to their children.
 - Requires PostgreSQL to be compiled with debug symbols to be able to attach the eBPF uprobes (see below).
 - Partial (parallel) path alternatives are not captured, since the `add_partial_path()` function is not instrumented. A chosen parallel plan is still shown completely, including the paths below `T_Gather`.
-- The chosen plan tree is followed for up to 24 nodes, a limit imposed by the eBPF verifier. Larger trees are truncated; in verbose mode (`-v`), a warning is printed when the tracer is stopped.
+- The chosen plan tree is followed for up to 32 nodes, a limit imposed by the number of eBPF tail calls. Larger trees are truncated; in verbose mode (`-v`), a warning is printed when the tracer is stopped.
 - Path pointers are reused by PostgreSQL (e.g., after a rejected path is freed), so edges are resolved heuristically (see the path detection algorithm above).
 
 ## 📋 Requirements
@@ -538,7 +538,7 @@ The implementation uses pointer-based tracking plus timestamp/type disambiguatio
 - Linux with eBPF support (kernel 5.8+)
 - Python 3.11+
 - Root privileges (required for eBPF)
-- PostgreSQL 17, or 18 with debug symbols
+- PostgreSQL 17, 18, or 19 with debug symbols
 - BCC (BPF Compiler Collection)
 - graphviz (for visualization)
 - psycopg2 (required for OID resolution)
@@ -559,7 +559,7 @@ pip install pg_plan_alternatives
 ```
 
 ## PostgreSQL Build
-The software is tested with PostgreSQL versions 17, and 18. In order to be able to attach the _uprobes_ to the functions, they should not to be optimized away (e.g., inlined) during the compilation of PostgreSQL. Otherwise errors like `Unable to locate function XXX` will occur.
+The software is tested with PostgreSQL versions 17, 18, and 19. In order to be able to attach the _uprobes_ to the functions, they should not to be optimized away (e.g., inlined) during the compilation of PostgreSQL. Otherwise errors like `Unable to locate function XXX` will occur.
 
 It is recommended to compile PostgreSQL with the following CFLAGS: `CFLAGS="-ggdb -Og -g3 -fno-omit-frame-pointer"`.
 
