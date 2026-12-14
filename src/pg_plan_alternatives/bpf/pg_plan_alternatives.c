@@ -45,7 +45,28 @@ typedef struct PlanEvent {
   char query_string[256];  // Query string if available
 } PlanEvent;
 
-BPF_PERF_OUTPUT(planevents);
+/*
+ * The events are sent to user space via a ring buffer shared by all CPUs,
+ * which keeps the order of the events. PAGE_CNT (the size of the buffer in
+ * pages) is set by the Python tool (see --buffer-size).
+ */
+BPF_RINGBUF_OUTPUT(planevents, PAGE_CNT);
+
+/*
+ * The number of events that could not be sent because the ring buffer was
+ * full. They are reported as lost events by the Python tool.
+ */
+BPF_ARRAY(lost_events, u64, 1);
+
+static void submit_event(PlanEvent *event) {
+  if (planevents.ringbuf_output(event, sizeof(PlanEvent), 0) != 0) {
+    int key = 0;
+    u64 *lost = lost_events.lookup(&key);
+    if (lost) {
+      lock_xadd(lost, 1);
+    }
+  }
+}
 
 // Struct tag (Path.type) of a single-child path (e.g. T_MaterialPath) -> offset
 // of its child Path pointer. Filled from user space with offsets from DWARF.
@@ -323,7 +344,7 @@ int bpf_add_path(struct pt_regs *ctx) {
     event->relid = meta->rel_oid;
   }
 
-  planevents.perf_submit(ctx, event, sizeof(PlanEvent));
+  submit_event(event);
 
   // Also emit immediate child paths so non-added wrapper nodes (e.g.
   // MaterialPath under JoinPath.innerjoinpath) are visible in ADD_PATH traces.
@@ -332,7 +353,7 @@ int bpf_add_path(struct pt_regs *ctx) {
     event->event_type = EVENT_ADD_PATH;
     fill_basic_data(event);
     if (fill_plan_event_from_path(outer_path, event, 0, 0)) {
-      planevents.perf_submit(ctx, event, sizeof(PlanEvent));
+      submit_event(event);
     }
   }
 
@@ -341,7 +362,7 @@ int bpf_add_path(struct pt_regs *ctx) {
     event->event_type = EVENT_ADD_PATH;
     fill_basic_data(event);
     if (fill_plan_event_from_path(inner_path, event, 0, 0)) {
-      planevents.perf_submit(ctx, event, sizeof(PlanEvent));
+      submit_event(event);
     }
   }
 
@@ -431,7 +452,7 @@ int bpf_create_plan(struct pt_regs *ctx) {
       continue;
     }
 
-    planevents.perf_submit(ctx, event, sizeof(PlanEvent));
+    submit_event(event);
 
     if (outer_path) {
       if (sp < MAX_CREATE_PLAN_NODES) {

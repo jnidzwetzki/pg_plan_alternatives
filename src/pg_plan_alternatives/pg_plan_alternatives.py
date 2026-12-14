@@ -17,10 +17,13 @@ from datetime import datetime
 from enum import IntEnum, auto
 from typing import ClassVar
 
-from bcc import BPF
-
 from pg_plan_alternatives import __version__
-from pg_plan_alternatives.helper import BPFHelper, DwarfOffsetHelper, NodeTagHelper
+from pg_plan_alternatives.helper import (
+    BPFHelper,
+    DwarfOffsetHelper,
+    LostEventsReporter,
+    NodeTagHelper,
+)
 
 EXAMPLES = """
 usage examples:
@@ -99,6 +102,7 @@ parser.add_argument(
     metavar="FILE",
     help="output file (default: stdout)",
 )
+BPFHelper.add_buffer_size_argument(parser)
 parser.add_argument(
     "--dry-run",
     action="store_true",
@@ -114,6 +118,7 @@ class PlanAlternativesTracer:
     def __init__(self, args):
         self.args = args
         self.bpf = None
+        self.lost_events = None
         self.output_file = None
         self.plans_by_query = {}
         self.query_counter = 0
@@ -196,7 +201,13 @@ class PlanAlternativesTracer:
                 self.log(f"DWARF offset {key}={value}")
 
         # Initialize BPF and compile the program optimized for size
-        self.bpf = BPF(text=bpf_code, cflags=["-O2", "-Os"])
+        try:
+            self.bpf = BPFHelper.create_bpf_instance(
+                bpf_code, ["-O2", "-Os"], self.args.buffer_size
+            )
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
 
         # Tell the BPF program where single-child paths keep their subpath
         subpath_table = self.bpf["subpath_offsets"]
@@ -226,16 +237,15 @@ class PlanAlternativesTracer:
             )
             sys.exit(1)
 
-        # Set up perf buffer
-        self.bpf["planevents"].open_perf_buffer(
-            self.handle_event, page_cnt=BPFHelper.page_cnt
-        )
+        # Receive the events via the ring buffer
+        self.bpf["planevents"].open_ring_buffer(self.handle_event)
+        self.lost_events = LostEventsReporter(self.bpf, self.args.buffer_size)
 
     def init(self):
         """Initialize tracer: compile/load BPF and attach probes."""
         self.setup_bpf()
 
-    def handle_event(self, _cpu, data, _size):  # noqa: PLR0912, PLR0915
+    def handle_event(self, _ctx, data, _size):  # noqa: PLR0912, PLR0915
         """Handle a plan event from BPF"""
         event = self.bpf["planevents"].event(data)
 
@@ -390,10 +400,12 @@ class PlanAlternativesTracer:
 
             # Poll for events
             while True:
-                self.bpf.perf_buffer_poll()
+                self.bpf.ring_buffer_poll(timeout=1000)
+                self.lost_events.check()
         except KeyboardInterrupt:
             self.log("\nDetaching...")
             self.report_truncated_create_plans()
+            self.lost_events.summary()
         finally:
             if self.output_file:
                 try:

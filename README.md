@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/jnidzwetzki/pg_plan_alternatives/main/docs/pg_plan_alternatives.png" alt="pg_plan_alternatives logo" width="300">
+</p>
+
 # pg_plan_alternatives: A PostgreSQL Plan Alternatives Tracer
 [![Basic Integration Tests](https://github.com/jnidzwetzki/pg_plan_alternatives/actions/workflows/integration_tests.yml/badge.svg)](https://github.com/jnidzwetzki/pg_plan_alternatives/actions/workflows/integration_tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -5,8 +9,6 @@
 [![PyPI - Downloads](https://img.shields.io/pypi/dm/pg-plan-alternatives)](https://pypi.org/project/pg_plan_alternatives/)
 [![Release date](https://img.shields.io/github/release-date/jnidzwetzki/pg_plan_alternatives)](https://github.com/jnidzwetzki/pg_plan_alternatives/)
 [![GitHub Repo stars](https://img.shields.io/github/stars/jnidzwetzki/pg_plan_alternatives?style=social)](https://github.com/jnidzwetzki/pg_plan_alternatives/)
-
-<div align="center"><img src="https://github.com/jnidzwetzki/pg_plan_alternatives/raw/main/docs/pg_plan_alternatives.png" width="30%"></div>
 
 An eBPF-based tool designed to show **all query plans** that are considered by PostgreSQL during query planning, not just the final chosen plan as shown in `EXPLAIN` output. 
 
@@ -70,6 +72,9 @@ sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -j -o p
 
 # Verbose mode
 sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -v -n /path/to/nodetags.h
+
+# Use a larger buffer for the events (in MiB, default: 32)
+sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres --buffer-size 128 -n /path/to/nodetags.h
 ```
 
 *Note:* The path to `nodetags.h` is required to resolve the path type enums to human-readable names. 
@@ -530,7 +535,7 @@ The implementation uses pointer-based tracking plus timestamp/type disambiguatio
 
 ## 📋 Requirements
 
-- Linux with eBPF support (kernel 5.5+)
+- Linux with eBPF support (kernel 5.8+)
 - Python 3.11+
 - Root privileges (required for eBPF)
 - PostgreSQL 17, or 18 with debug symbols
