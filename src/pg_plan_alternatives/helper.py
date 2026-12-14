@@ -3,6 +3,7 @@ Helper classes for pg_plan_alternatives
 """
 
 import argparse
+import ctypes
 import json
 import os
 import platform
@@ -147,6 +148,17 @@ class BPFHelper:
                 continue
             result[node_tag] = offset
         return result
+
+    @staticmethod
+    def install_tail_call(bpf, prog_array, fn_name, index=0):
+        """
+        Load the BPF function fn_name and store it in the program array
+        prog_array, so other BPF functions can tail call it.
+        """
+        from bcc import BPF  # noqa: PLC0415 (see create_bpf_instance)
+
+        function = bpf.load_func(fn_name, BPF.KPROBE)
+        bpf[prog_array][ctypes.c_int(index)] = ctypes.c_int(function.fd)
 
     @staticmethod
     def attach_uprobes(bpf, binary_path, functions):

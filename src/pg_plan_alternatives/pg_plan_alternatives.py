@@ -217,6 +217,11 @@ class PlanAlternativesTracer:
         for node_tag, offset in tag_offsets.items():
             subpath_table[subpath_table.Key(node_tag)] = subpath_table.Leaf(offset)
 
+        # The chosen path tree is walked by tail calls to bpf_create_plan_step
+        BPFHelper.install_tail_call(
+            self.bpf, "create_plan_steps", "bpf_create_plan_step"
+        )
+
         # Attach uprobes
         self.log(f"Attaching to binary: {self.args.exec}")
 

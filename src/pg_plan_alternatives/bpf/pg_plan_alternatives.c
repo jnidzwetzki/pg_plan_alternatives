@@ -89,14 +89,29 @@ typedef struct RelMetaKey {
 // across queries, so old entries are worthless anyway.
 BPF_TABLE("lru_hash", RelMetaKey, RelMeta, relmeta_by_relptr, 8192);
 
-// Upper bound for the number of nodes visited by the create_plan traversal.
-// The verifier walks every loop iteration; 32 already exceeds its complexity
-// limit (kernel 7.3), so keep some headroom. Larger trees are counted in
-// create_plan_truncated.
-#define MAX_CREATE_PLAN_NODES 24
+/*
+ * The chosen path tree is walked by bpf_create_plan_step, which handles one
+ * node per invocation and continues with a tail call to itself. A loop would
+ * be verified per iteration, and the accepted number of iterations depends on
+ * the kernel. The kernel allows 33 tail calls in a chain, so at most 32 nodes
+ * are visited. Larger trees are counted in create_plan_truncated.
+ */
+#define MAX_CREATE_PLAN_NODES 32
 
 // Per-CPU stack storage for CREATE_PLAN path traversal (stores Path* as u64).
 BPF_PERCPU_ARRAY(create_plan_stack, u64, MAX_CREATE_PLAN_NODES);
+
+// State of the traversal shared by the tail calls (per CPU).
+typedef struct CreatePlanState {
+  u32 sp;         // Number of paths on the stack
+  u32 visited;    // Number of visited paths
+  u32 truncated;  // A child path did not fit on the stack
+} CreatePlanState;
+
+BPF_PERCPU_ARRAY(create_plan_state, CreatePlanState, 1);
+
+// Holds bpf_create_plan_step (installed by the Python tool).
+BPF_PROG_ARRAY(create_plan_steps, 1);
 
 // Number of create_plan traversals that hit MAX_CREATE_PLAN_NODES.
 BPF_ARRAY(create_plan_truncated, u64, 1);
@@ -411,6 +426,26 @@ int bpf_set_rel_pathlist(struct pt_regs *ctx) {
 /*
  * Also trace create_plan to see which path was actually chosen
  */
+static __always_inline void create_plan_push(CreatePlanState *state,
+                                             void *path) {
+  if (!path) {
+    return;
+  }
+
+  if (state->sp >= MAX_CREATE_PLAN_NODES ||
+      !create_plan_stack_set(state->sp, path)) {
+    state->truncated = 1;
+    return;
+  }
+
+  state->sp++;
+}
+
+static __always_inline void create_plan_count_truncated(void) {
+  u32 zero = 0;
+  create_plan_truncated.increment(zero);
+}
+
 int bpf_create_plan(struct pt_regs *ctx) {
   void *path = (void *)PT_REGS_PARM2(ctx);
 
@@ -418,65 +453,73 @@ int bpf_create_plan(struct pt_regs *ctx) {
     return 0;
   }
 
-  // Bounded DFS over selected path tree.
-  int sp = 0;
-  int truncated = 0;
+  u32 zero = 0;
+  CreatePlanState *state = create_plan_state.lookup(&zero);
+  if (!state) {
+    return 0;
+  }
 
-  create_plan_stack_set(sp, path);
-  sp++;
+  state->sp = 0;
+  state->visited = 0;
+  state->truncated = 0;
+  create_plan_push(state, path);
 
-  for (int iter = 0; iter < MAX_CREATE_PLAN_NODES; iter++) {
-    if (sp <= 0) {
-      break;
-    }
+  // Walk the tree (DFS) in bpf_create_plan_step
+  create_plan_steps.call(ctx, 0);
 
-    sp--;
-    void *current_path = create_plan_stack_get((u32)sp);
-    if (!current_path) {
-      continue;
-    }
+  // Only reached if the tail call failed
+  create_plan_count_truncated();
+  return 0;
+}
 
-    PlanEvent *event = get_plan_event_scratch();
-    if (!event) {
-      continue;
-    }
+/*
+ * One step of the traversal of the chosen path tree: emit the path on top of
+ * the stack, push its children, and continue with the next path.
+ */
+int bpf_create_plan_step(struct pt_regs *ctx) {
+  u32 zero = 0;
+  CreatePlanState *state = create_plan_state.lookup(&zero);
+  if (!state || state->sp == 0) {
+    return 0;
+  }
 
+  state->sp--;
+  state->visited++;
+  void *current_path = create_plan_stack_get(state->sp);
+
+  PlanEvent *event = get_plan_event_scratch();
+  if (current_path && event) {
     __builtin_memset(event, 0, sizeof(*event));
     event->event_type = EVENT_CREATE_PLAN;
     fill_basic_data(event);
 
     void *outer_path = 0;
     void *inner_path = 0;
-    if (!fill_plan_event_from_path(current_path, event, &outer_path,
-                                   &inner_path)) {
-      continue;
-    }
-
-    submit_event(event);
-
-    if (outer_path) {
-      if (sp < MAX_CREATE_PLAN_NODES) {
-        create_plan_stack_set((u32)sp, outer_path);
-        sp++;
-      } else {
-        truncated = 1;
-      }
-    }
-    if (inner_path) {
-      if (sp < MAX_CREATE_PLAN_NODES) {
-        create_plan_stack_set((u32)sp, inner_path);
-        sp++;
-      } else {
-        truncated = 1;
-      }
+    if (fill_plan_event_from_path(current_path, event, &outer_path,
+                                  &inner_path)) {
+      submit_event(event);
+      create_plan_push(state, outer_path);
+      create_plan_push(state, inner_path);
     }
   }
 
-  // Nodes left on the stack were never visited.
-  if (truncated || sp > 0) {
-    u32 zero = 0;
-    create_plan_truncated.increment(zero);
+  if (state->sp == 0) {
+    // Done, but children may not have fit on the stack
+    if (state->truncated) {
+      create_plan_count_truncated();
+    }
+    return 0;
   }
 
+  if (state->visited >= MAX_CREATE_PLAN_NODES) {
+    // Paths left on the stack are not visited
+    create_plan_count_truncated();
+    return 0;
+  }
+
+  create_plan_steps.call(ctx, 0);
+
+  // Only reached if the tail call failed
+  create_plan_count_truncated();
   return 0;
 }

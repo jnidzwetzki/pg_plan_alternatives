@@ -340,6 +340,22 @@ class TestRingBuffer(unittest.TestCase):
         ):
             BPFHelper.create_bpf_instance("text", [], 32)
 
+    def test_install_tail_call(self):
+        """The function is loaded and stored in the program array"""
+        bcc = mock.Mock()
+        prog_array = mock.MagicMock()
+        bpf = mock.MagicMock()
+        bpf.load_func.return_value = mock.Mock(fd=42)
+        bpf.__getitem__.return_value = prog_array
+
+        with mock.patch.dict("sys.modules", {"bcc": bcc}):
+            BPFHelper.install_tail_call(bpf, "steps", "step_fn")
+
+        bpf.load_func.assert_called_once_with("step_fn", bcc.BPF.KPROBE)
+        bpf.__getitem__.assert_called_once_with("steps")
+        key, value = prog_array.__setitem__.call_args.args
+        self.assertEqual((0, 42), (key.value, value.value))
+
     def test_kernel_version(self):
         """Parse the version of the running kernel"""
         release = "pg_plan_alternatives.helper.platform.release"
