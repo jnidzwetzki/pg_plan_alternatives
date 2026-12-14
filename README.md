@@ -102,7 +102,7 @@ visualize_plan_graph -i plans.json -o plans.png --db-url postgres://user:pass@ho
 
 ### Preparing the Environment
 
-To see the tool in action, you can set up a simple PostgreSQL environment with some test data:
+To see the tool in action, you can set up a simple PostgreSQL environment with some test data (see also `examples/setup.sql`):
 
 ```sql
 CREATE TABLE test1(id INTEGER PRIMARY KEY);
@@ -564,7 +564,7 @@ The software is tested with PostgreSQL versions 17, 18, and 19. In order to be a
 It is recommended to compile PostgreSQL with the following CFLAGS: `CFLAGS="-ggdb -Og -g3 -fno-omit-frame-pointer"`.
 
 ## Developer Notes
-## Installation
+### Installation
 
 The tool can be installed system-wide or in a dedicated [virtual environment](https://docs.python.org/3/library/venv.html). To create and install the tools in such a virtual environment, the following steps must be performed. To install the tools system-wide, these steps can be skipped.
 
