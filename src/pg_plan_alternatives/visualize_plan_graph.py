@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# pylint: disable=too-many-lines
 #
 # PostgreSQL Plan Alternatives Visualizer
 #
@@ -8,15 +7,15 @@
 # and their costs.
 ###############################################
 
-import json
 import argparse
+import json
 import sys
 from collections import defaultdict
 
 import graphviz
 
-from pg_plan_alternatives.helper import OIDResolver
 from pg_plan_alternatives import __version__
+from pg_plan_alternatives.helper import OIDResolver
 
 EXAMPLES = """
 usage examples:
@@ -126,9 +125,9 @@ class PlanVisualizer:
         self.log(f"Loading events from {self.args.input}...")
 
         try:
-            with open(self.args.input, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
+            with open(self.args.input, encoding="utf-8") as f:
+                for raw_line in f:
+                    line = raw_line.strip()
                     if not line:
                         continue
                     try:
@@ -368,14 +367,12 @@ class PlanVisualizer:
         dst_outer = int(dst_event.get("outer_path_ptr", 0))
         dst_inner = int(dst_event.get("inner_path_ptr", 0))
 
-        return (
-            src_outer == dst_path_ptr
-            or src_inner == dst_path_ptr
-            or dst_outer == src_path_ptr
-            or dst_inner == src_path_ptr
+        return dst_path_ptr in (src_outer, src_inner) or src_path_ptr in (
+            dst_outer,
+            dst_inner,
         )
 
-    def create_graph(self, pid=None):
+    def create_graph(self, pid=None):  # noqa: PLR0912, PLR0915
         """Create a graph for a specific PID or all PIDs"""
         if pid:
             graph_name = f"Query Plans (PID {pid})"
@@ -395,7 +392,7 @@ class PlanVisualizer:
         self.log(f"  Paths chosen: {len(chosen)}")
 
         # Create graphviz graph
-        dot: "graphviz.Digraph" = graphviz.Digraph(comment=graph_name)
+        dot: graphviz.Digraph = graphviz.Digraph(comment=graph_name)
         dot.attr(
             rankdir="LR",
             splines="spline",
@@ -679,7 +676,7 @@ class PlanVisualizer:
                     parent_cluster.node(node_id)
 
         # Connect progression per relation.
-        for rel_key, rel_nodes in nodes_by_relation.items():
+        for rel_nodes in nodes_by_relation.values():
             if len(rel_nodes) <= 1:
                 continue
             for i in range(len(rel_nodes) - 1):
@@ -720,7 +717,7 @@ class PlanVisualizer:
                     )
 
         # Connect progression within non-RTI parent-rel groups.
-        for parent_rel_key, rel_nodes in nodes_by_parent_rel.items():
+        for rel_nodes in nodes_by_parent_rel.values():
             if len(rel_nodes) <= 1:
                 continue
             for i in range(len(rel_nodes) - 1):
@@ -855,7 +852,7 @@ class PlanVisualizer:
                     )
 
         # If we have multiple plans of the same type, show cost comparison
-        for path_type, nodes in nodes_by_type.items():
+        for nodes in nodes_by_type.values():
             if len(nodes) > 1:
                 # Sort by total cost
                 nodes.sort(key=lambda x: x[1])
@@ -954,7 +951,7 @@ class PlanVisualizer:
 
         return selected_node
 
-    def _is_isolated_base_path(  # pylint: disable=too-many-boolean-expressions
+    def _is_isolated_base_path(
         self,
         event,
         event_pid,
@@ -963,10 +960,6 @@ class PlanVisualizer:
     ):
         """Return True when *event* represents a stray base-path with no
         identifying relation or join links and no later references.
-
-        The large boolean expression that used to live inline in
-        :meth:`create_graph` was extracted here so that pylint's
-        ``too-many-boolean-expressions`` check is satisfied.
         """
         parent_rti = int(event.get("parent_rti", 0))
         inner_rti = int(event.get("inner_rti", 0))
@@ -974,16 +967,14 @@ class PlanVisualizer:
         parent_rel_ptr = int(event.get("parent_rel_ptr", 0))
         path_ptr = int(event.get("path_ptr", 0))
 
-        if (
+        return (
             parent_rti == 0
             and inner_rti == 0
             and outer_rti == 0
             and parent_rel_ptr == 0
             and (event_pid, path_ptr) not in referenced_path_ptrs
             and (event_pid, path_ptr) not in chosen_path_ptrs
-        ):
-            return True
-        return False
+        )
 
     def visualize(self):
         """Create visualization"""
@@ -1009,7 +1000,7 @@ class PlanVisualizer:
 
         if self.args.group_by_pid:
             # Create separate graphs for each PID
-            for pid in self.plans_by_pid.keys():
+            for pid in self.plans_by_pid:
                 dot = self.create_graph(pid)
                 output_file = f"{output_path}_pid{pid}"
                 self.log(

@@ -2,13 +2,15 @@
 Basic tests for pg_plan_alternatives
 """
 
-import unittest
-from pg_plan_alternatives import __version__
-from pg_plan_alternatives.helper import NodeTagHelper, BPFHelper, DwarfOffsetHelper
+import os
 import tempfile
 import textwrap
-import os
+import unittest
+from enum import IntEnum, auto
 from pathlib import Path
+
+from pg_plan_alternatives import __version__
+from pg_plan_alternatives.helper import BPFHelper, DwarfOffsetHelper, NodeTagHelper
 
 
 class TestVersion(unittest.TestCase):
@@ -26,23 +28,17 @@ class TestPathTypeHelper(unittest.TestCase):
 
     def setUp(self):
         # create a temporary nodetags file with minimal entries used in tests
-        self.tmp = tempfile.NamedTemporaryFile("w", delete=False)
         content = textwrap.dedent("""
             /* nodetags.h */
             T_Path = 1,
             T_IndexPath = 2,
             T_HashPath = 13,
         """)
-        self.tmp.write(content)
-        self.tmp.flush()
-        self.tmp.close()
-        NodeTagHelper.load_from_file(self.tmp.name)
-
-    def tearDown(self):
-        try:
-            os.unlink(self.tmp.name)
-        except Exception:
-            pass
+        with tempfile.NamedTemporaryFile("w", delete=False) as tmp:
+            tmp.write(content)
+        self.tmp_name = tmp.name
+        self.addCleanup(os.unlink, self.tmp_name)
+        NodeTagHelper.load_from_file(self.tmp_name)
 
     def test_path_type_to_str(self):
         """Test path type to string conversion"""
@@ -72,7 +68,6 @@ class TestBPFHelper(unittest.TestCase):
 
     def test_enum_to_defines(self):
         """Test enum to defines conversion"""
-        from enum import IntEnum, auto
 
         class TestEnum(IntEnum):
             FIRST = auto()
