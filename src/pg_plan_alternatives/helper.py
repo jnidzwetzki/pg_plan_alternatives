@@ -738,8 +738,9 @@ class NodeTagHelper:
     def load_from_values(values):
         """Populate the mappings from ``{name: value}``.
 
-        Used with the NodeTag enum of the DWARF debug information. Raises
-        ValueError if no tags are given.
+        Used with the NodeTag enum of the DWARF debug information. T_Invalid
+        (0) is skipped: the BPF program uses 0 for a missing child path, which
+        is shown as Unknown(0). Raises ValueError if no tags are given.
         """
         if not values:
             raise ValueError("No node tags given")
@@ -748,6 +749,8 @@ class NodeTagHelper:
         NodeTagHelper._value_by_name.clear()
 
         for name, value in values.items():
+            if name == "T_Invalid":
+                continue
             NodeTagHelper._name_by_value[value] = name
             NodeTagHelper._value_by_name[name] = value
 

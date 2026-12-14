@@ -62,10 +62,15 @@ class TestPathTypeHelper(unittest.TestCase):
 
     def test_load_from_values(self):
         """Node tags from the NodeTag enum of the debug information"""
-        NodeTagHelper.load_from_values({"T_Path": 279, "T_NestPath": 295})
+        NodeTagHelper.load_from_values(
+            {"T_Invalid": 0, "T_Path": 279, "T_NestPath": 295}
+        )
 
         self.assertEqual(NodeTagHelper.name_from_value(295), "T_NestPath")
         self.assertEqual(NodeTagHelper.value_from_name("T_Path"), 279)
+
+        # 0 is a missing child path
+        self.assertEqual(NodeTagHelper.name_from_value(0), "Unknown(0)")
 
         # The previously loaded tags are replaced
         with self.assertRaises(ValueError):

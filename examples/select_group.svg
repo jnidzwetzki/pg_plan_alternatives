@@ -19,16 +19,16 @@
 <g id="clust3" class="cluster">
 <title>cluster_rel_0</title>
 <path fill="none" stroke="#a6a6a6" stroke-width="1.2" stroke-dasharray="5,2" d="M28,-24C28,-24 235,-24 235,-24 241,-24 247,-30 247,-36 247,-36 247,-236 247,-236 247,-242 241,-248 235,-248 235,-248 28,-248 28,-248 22,-248 16,-242 16,-236 16,-236 16,-36 16,-36 16,-30 22,-24 28,-24"/>
-<text text-anchor="middle" x="131.5" y="-236" font-family="Arial" font-size="10.00">PID 89974 • Relation RTI 1 (public.test1 (16385))</text>
+<text text-anchor="middle" x="131.5" y="-236" font-family="Arial" font-size="10.00">PID 96377 • Relation RTI 1 (public.test1 (16474))</text>
 </g>
 <g id="clust4" class="cluster">
 <title>cluster_parent_rel_0</title>
 <path fill="none" stroke="#8c8c8c" stroke-width="1.2" stroke-dasharray="5,2" d="M394,-123C394,-123 853,-123 853,-123 859,-123 865,-129 865,-135 865,-135 865,-335 865,-335 865,-341 859,-347 853,-347 853,-347 394,-347 394,-347 388,-347 382,-341 382,-335 382,-335 382,-135 382,-135 382,-129 388,-123 394,-123"/>
-<text text-anchor="middle" x="623.5" y="-335" font-family="Arial" font-size="10.00">PID 89974 • Derived relation 94847104363664</text>
+<text text-anchor="middle" x="623.5" y="-335" font-family="Arial" font-size="10.00">PID 96377 • Derived relation 94829417757672</text>
 </g>
-<!-- plan_89974_0 -->
+<!-- plan_96377_0 -->
 <g id="node1" class="node">
-<title>plan_89974_0</title>
+<title>plan_96377_0</title>
 <path fill="lightgreen" stroke="black" stroke-width="3" d="M184,-221C184,-221 79,-221 79,-221 73,-221 67,-215 67,-209 67,-209 67,-155 67,-155 67,-149 73,-143 79,-143 79,-143 184,-143 184,-143 190,-143 196,-149 196,-155 196,-155 196,-209 196,-209 196,-215 190,-221 184,-221"/>
 <text text-anchor="middle" x="131.5" y="-209.8" font-family="Arial" font-size="9.00">T_SeqScan</text>
 <text text-anchor="middle" x="131.5" y="-199.8" font-family="Arial" font-size="9.00">[CHOSEN]</text>
@@ -36,46 +36,46 @@
 <text text-anchor="middle" x="131.5" y="-179.8" font-family="Arial" font-size="9.00">Startup: 0.000</text>
 <text text-anchor="middle" x="131.5" y="-169.8" font-family="Arial" font-size="9.00">Total: 15.000</text>
 <text text-anchor="middle" x="131.5" y="-159.8" font-family="Arial" font-size="9.00">Rows: 1000</text>
-<text text-anchor="middle" x="131.5" y="-149.8" font-family="Arial" font-size="9.00">Parent: public.test1 (16385)</text>
+<text text-anchor="middle" x="131.5" y="-149.8" font-family="Arial" font-size="9.00">Parent: public.test1 (16474)</text>
 </g>
-<!-- plan_89974_1 -->
+<!-- plan_96377_1 -->
 <g id="node2" class="node">
-<title>plan_89974_1</title>
+<title>plan_96377_1</title>
 <path fill="lightblue" stroke="black" d="M184,-100C184,-100 79,-100 79,-100 73,-100 67,-94 67,-88 67,-88 67,-44 67,-44 67,-38 73,-32 79,-32 79,-32 184,-32 184,-32 190,-32 196,-38 196,-44 196,-44 196,-88 196,-88 196,-94 190,-100 184,-100"/>
 <text text-anchor="middle" x="131.5" y="-88.8" font-family="Arial" font-size="9.00">T_IndexOnlyScan</text>
 <text text-anchor="middle" x="131.5" y="-78.8" font-family="Arial" font-size="9.00">Type: T_IndexPath</text>
 <text text-anchor="middle" x="131.5" y="-68.8" font-family="Arial" font-size="9.00">Startup: 0.275</text>
 <text text-anchor="middle" x="131.5" y="-58.8" font-family="Arial" font-size="9.00">Total: 43.275</text>
 <text text-anchor="middle" x="131.5" y="-48.8" font-family="Arial" font-size="9.00">Rows: 1000</text>
-<text text-anchor="middle" x="131.5" y="-38.8" font-family="Arial" font-size="9.00">Parent: public.test1 (16385)</text>
+<text text-anchor="middle" x="131.5" y="-38.8" font-family="Arial" font-size="9.00">Parent: public.test1 (16474)</text>
 </g>
-<!-- plan_89974_0&#45;&gt;plan_89974_1 -->
+<!-- plan_96377_0&#45;&gt;plan_96377_1 -->
 <g id="edge1" class="edge">
-<title>plan_89974_0&#45;&gt;plan_89974_1</title>
+<title>plan_96377_0&#45;&gt;plan_96377_1</title>
 <path fill="none" stroke="#7f7f7f" stroke-dasharray="5,2" d="M131.5,-142.81C131.5,-128.69 131.5,-114.56 131.5,-100.44"/>
 <text text-anchor="middle" x="126.5" y="-114.42" font-family="Arial" font-size="9.00">alt</text>
 </g>
-<!-- plan_89974_3 -->
+<!-- plan_96377_3 -->
 <g id="node4" class="node">
-<title>plan_89974_3</title>
+<title>plan_96377_3</title>
 <path fill="lightblue" stroke="black" d="M503,-320C503,-320 402,-320 402,-320 396,-320 390,-314 390,-308 390,-308 390,-264 390,-264 390,-258 396,-252 402,-252 402,-252 503,-252 503,-252 509,-252 515,-258 515,-264 515,-264 515,-308 515,-308 515,-314 509,-320 503,-320"/>
 <text text-anchor="middle" x="452.5" y="-308.8" font-family="Arial" font-size="9.00">T_Sort</text>
 <text text-anchor="middle" x="452.5" y="-298.8" font-family="Arial" font-size="9.00">Type: T_SortPath</text>
 <text text-anchor="middle" x="452.5" y="-288.8" font-family="Arial" font-size="9.00">Startup: 64.829</text>
 <text text-anchor="middle" x="452.5" y="-278.8" font-family="Arial" font-size="9.00">Total: 67.329</text>
 <text text-anchor="middle" x="452.5" y="-268.8" font-family="Arial" font-size="9.00">Rows: 1000</text>
-<text text-anchor="middle" x="452.5" y="-258.8" font-family="Arial" font-size="9.00">Outer: public.test1 (16385)</text>
+<text text-anchor="middle" x="452.5" y="-258.8" font-family="Arial" font-size="9.00">Outer: public.test1 (16474)</text>
 </g>
-<!-- plan_89974_0&#45;&gt;plan_89974_3 -->
+<!-- plan_96377_0&#45;&gt;plan_96377_3 -->
 <g id="edge3" class="edge">
-<title>plan_89974_0&#45;&gt;plan_89974_3</title>
+<title>plan_96377_0&#45;&gt;plan_96377_3</title>
 <path fill="none" stroke="#4f94cd" d="M196.29,-202.8C250.34,-220.42 327.66,-245.63 383.01,-263.67"/>
 <polygon fill="#4f94cd" stroke="#4f94cd" points="382.58,-266.11 389.99,-265.95 384.09,-261.45 382.58,-266.11"/>
 <text text-anchor="middle" x="276.03" y="-227.14" font-family="Arial" font-size="9.00">subpath</text>
 </g>
-<!-- plan_89974_5 -->
+<!-- plan_96377_5 -->
 <g id="node6" class="node">
-<title>plan_89974_5</title>
+<title>plan_96377_5</title>
 <path fill="lightgreen" stroke="black" stroke-width="3" d="M503,-209C503,-209 402,-209 402,-209 396,-209 390,-203 390,-197 390,-197 390,-143 390,-143 390,-137 396,-131 402,-131 402,-131 503,-131 503,-131 509,-131 515,-137 515,-143 515,-143 515,-197 515,-197 515,-203 509,-209 503,-209"/>
 <text text-anchor="middle" x="452.5" y="-197.8" font-family="Arial" font-size="9.00">T_Agg</text>
 <text text-anchor="middle" x="452.5" y="-187.8" font-family="Arial" font-size="9.00">[CHOSEN]</text>
@@ -83,36 +83,36 @@
 <text text-anchor="middle" x="452.5" y="-167.8" font-family="Arial" font-size="9.00">Startup: 20.000</text>
 <text text-anchor="middle" x="452.5" y="-157.8" font-family="Arial" font-size="9.00">Total: 30.000</text>
 <text text-anchor="middle" x="452.5" y="-147.8" font-family="Arial" font-size="9.00">Rows: 1000</text>
-<text text-anchor="middle" x="452.5" y="-137.8" font-family="Arial" font-size="9.00">Outer: public.test1 (16385)</text>
+<text text-anchor="middle" x="452.5" y="-137.8" font-family="Arial" font-size="9.00">Outer: public.test1 (16474)</text>
 </g>
-<!-- plan_89974_0&#45;&gt;plan_89974_5 -->
+<!-- plan_96377_0&#45;&gt;plan_96377_5 -->
 <g id="edge5" class="edge">
-<title>plan_89974_0&#45;&gt;plan_89974_5</title>
+<title>plan_96377_0&#45;&gt;plan_96377_5</title>
 <path fill="none" stroke="#4f94cd" d="M196.29,-179.6C250.23,-177.57 327.35,-174.67 382.67,-172.59"/>
 <polygon fill="#4f94cd" stroke="#4f94cd" points="383.09,-175.03 389.99,-172.31 382.9,-170.13 383.09,-175.03"/>
 <text text-anchor="middle" x="275.82" y="-168.77" font-family="Arial" font-size="9.00">subpath</text>
 </g>
-<!-- plan_89974_4 -->
+<!-- plan_96377_4 -->
 <g id="node5" class="node">
-<title>plan_89974_4</title>
+<title>plan_96377_4</title>
 <path fill="lightblue" stroke="black" d="M693,-204C693,-204 592,-204 592,-204 586,-204 580,-198 580,-192 580,-192 580,-148 580,-148 580,-142 586,-136 592,-136 592,-136 693,-136 693,-136 699,-136 705,-142 705,-148 705,-148 705,-192 705,-192 705,-198 699,-204 693,-204"/>
 <text text-anchor="middle" x="642.5" y="-192.8" font-family="Arial" font-size="9.00">T_Agg</text>
 <text text-anchor="middle" x="642.5" y="-182.8" font-family="Arial" font-size="9.00">Type: T_AggPath</text>
 <text text-anchor="middle" x="642.5" y="-172.8" font-family="Arial" font-size="9.00">Startup: 0.275</text>
 <text text-anchor="middle" x="642.5" y="-162.8" font-family="Arial" font-size="9.00">Total: 58.275</text>
 <text text-anchor="middle" x="642.5" y="-152.8" font-family="Arial" font-size="9.00">Rows: 1000</text>
-<text text-anchor="middle" x="642.5" y="-142.8" font-family="Arial" font-size="9.00">Outer: public.test1 (16385)</text>
+<text text-anchor="middle" x="642.5" y="-142.8" font-family="Arial" font-size="9.00">Outer: public.test1 (16474)</text>
 </g>
-<!-- plan_89974_1&#45;&gt;plan_89974_4 -->
+<!-- plan_96377_1&#45;&gt;plan_96377_4 -->
 <g id="edge4" class="edge">
-<title>plan_89974_1&#45;&gt;plan_89974_4</title>
+<title>plan_96377_1&#45;&gt;plan_96377_4</title>
 <path fill="none" stroke="#4f94cd" d="M196.01,-66.98C272.92,-69.59 405.75,-78.74 515,-110 534.56,-115.6 554.86,-123.95 573.32,-132.66"/>
 <polygon fill="#4f94cd" stroke="#4f94cd" points="572.66,-135.06 580.03,-135.88 574.78,-130.64 572.66,-135.06"/>
 <text text-anchor="middle" x="373.75" y="-76.79" font-family="Arial" font-size="9.00">subpath</text>
 </g>
-<!-- plan_89974_2 -->
+<!-- plan_96377_2 -->
 <g id="node3" class="node">
-<title>plan_89974_2</title>
+<title>plan_96377_2</title>
 <path fill="lightblue" stroke="black" d="M845,-247C845,-247 782,-247 782,-247 776,-247 770,-241 770,-235 770,-235 770,-201 770,-201 770,-195 776,-189 782,-189 782,-189 845,-189 845,-189 851,-189 857,-195 857,-201 857,-201 857,-235 857,-235 857,-241 851,-247 845,-247"/>
 <text text-anchor="middle" x="813.5" y="-235.8" font-family="Arial" font-size="9.00">T_Agg</text>
 <text text-anchor="middle" x="813.5" y="-225.8" font-family="Arial" font-size="9.00">Type: T_AggPath</text>
@@ -120,15 +120,15 @@
 <text text-anchor="middle" x="813.5" y="-205.8" font-family="Arial" font-size="9.00">Total: 82.329</text>
 <text text-anchor="middle" x="813.5" y="-195.8" font-family="Arial" font-size="9.00">Rows: 1000</text>
 </g>
-<!-- plan_89974_3&#45;&gt;plan_89974_2 -->
+<!-- plan_96377_3&#45;&gt;plan_96377_2 -->
 <g id="edge2" class="edge">
-<title>plan_89974_3&#45;&gt;plan_89974_2</title>
+<title>plan_96377_3&#45;&gt;plan_96377_2</title>
 <path fill="none" stroke="#4f94cd" d="M515.21,-274.31C585.19,-261.06 697.92,-239.7 762.59,-227.45"/>
 <polygon fill="#4f94cd" stroke="#4f94cd" points="763.43,-229.79 769.85,-226.08 762.52,-224.97 763.43,-229.79"/>
 <text text-anchor="middle" x="625.48" y="-243.01" font-family="Arial" font-size="9.00">subpath</text>
 </g>
-<!-- plan_89974_4&#45;&gt;plan_89974_2 -->
-<!-- plan_89974_5&#45;&gt;plan_89974_4 -->
+<!-- plan_96377_4&#45;&gt;plan_96377_2 -->
+<!-- plan_96377_5&#45;&gt;plan_96377_4 -->
 <!-- stats -->
 <g id="node7" class="node">
 <title>stats</title>

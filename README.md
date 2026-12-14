@@ -116,10 +116,12 @@ ANALYZE;
 
 ### SELECT
 
+The following examples were recorded with the PostgreSQL 18 package of [apt.postgresql.org](https://wiki.postgresql.org/wiki/Apt) for Debian 12 and its debug symbols (`postgresql-18-dbgsym`), i.e., a production build.
+
 In the first example, we will run a simple `SELECT` query and trace the planning process to see all the alternatives considered by the optimizer. To capture the planning of this query, we can run the following command:
 
 ```
-$ sudo pg_plan_alternatives -x /home/jan/postgresql-sandbox/bin/REL_18_1_DEBUG/bin/postgres
+$ sudo pg_plan_alternatives -x /usr/lib/postgresql/18/bin/postgres
 ```
 
 In another terminal, we execute the query:
@@ -133,14 +135,14 @@ The output from `pg_plan_alternatives` will show all the paths that were conside
 ```
 ================================================================================
 PostgreSQL Plan Alternatives Tracer
-Binary: /home/jan/postgresql-sandbox/bin/REL_18_1_DEBUG/bin/postgres
+Binary: /usr/lib/postgresql/18/bin/postgres
 Tracing all PostgreSQL processes
 ================================================================================
-[11:14:22.791] [PID 90091] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16385)
-[11:14:22.791] [PID 90091] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16385)
-[11:14:22.791] [PID 90091] ADD_PATH: T_BitmapHeapScan [T_BitmapHeapPath] (startup=25.52, total=40.52, rows=1000, parent_rti=1, parent_oid=16385)
-[11:14:22.791] [PID 90091] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_oid=16385)
-[11:14:22.791] [PID 90091] CREATE_PLAN: T_SeqScan [T_Path] (startup=0.00, total=15.00) [CHOSEN]
+[12:34:20.349] [PID 96513] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16474)
+[12:34:20.350] [PID 96513] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16474)
+[12:34:20.350] [PID 96513] ADD_PATH: T_BitmapHeapScan [T_BitmapHeapPath] (startup=25.52, total=40.52, rows=1000, parent_rti=1, parent_oid=16474)
+[12:34:20.350] [PID 96513] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_oid=16474)
+[12:34:20.350] [PID 96513] CREATE_PLAN: T_SeqScan [T_Path] (startup=0.00, total=15.00) [CHOSEN]
 ```
 
 When we run `EXPLAIN (VERBOSE, ANALYZE)` on the same query, we can see that the chosen plan was a sequential scan, which matches the output from our tracer. Also the costs and estimated rows align with what was reported in the trace output.
@@ -149,20 +151,20 @@ When we run `EXPLAIN (VERBOSE, ANALYZE)` on the same query, we can see that the 
 jan2=# EXPLAIN (VERBOSE, ANALYZE) SELECT * FROM test1;
                                                    QUERY PLAN
 ----------------------------------------------------------------------------------------------------------------
- Seq Scan on public.test1  (cost=0.00..15.00 rows=1000 width=4) (actual time=0.115..0.881 rows=1000.00 loops=1)
+ Seq Scan on public.test1  (cost=0.00..15.00 rows=1000 width=4) (actual time=0.082..0.468 rows=1000.00 loops=1)
    Output: id
    Buffers: shared hit=5
  Planning:
    Buffers: shared hit=55
- Planning Time: 3.817 ms
- Execution Time: 1.723 ms
+ Planning Time: 2.115 ms
+ Execution Time: 0.982 ms
 (7 rows)
 ```
 
 To visualize the alternatives, we can save the trace output to a JSON file and then create an SVG graph:
 
 ```
-$ sudo pg_plan_alternatives -x /home/jan/postgresql-sandbox/bin/REL_18_1_DEBUG/bin/postgres -j -o examples/select.json
+$ sudo pg_plan_alternatives -x /usr/lib/postgresql/18/bin/postgres -j -o examples/select.json
 ```
 
 From this JSON file, we can generate a graph visualization. The `--db-url` option allows the tool to connect to the database and resolve OIDs to human-readable table names, which makes the graph easier to understand.
@@ -184,11 +186,11 @@ SELECT * FROM test1 WHERE id = 5;
 The trace output shows the following alternatives being considered by the optimizer:
 
 ```
-[11:14:31.789] [PID 90148] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=17.50, rows=1, parent_rti=1, parent_oid=16385)
-[11:14:31.789] [PID 90148] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=1, parent_oid=16385)
-[11:14:31.789] [PID 90148] ADD_PATH: T_BitmapHeapScan [T_BitmapHeapPath] (startup=4.28, total=8.30, rows=1, parent_rti=1, parent_oid=16385)
-[11:14:31.789] [PID 90148] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_oid=16385)
-[11:14:31.789] [PID 90148] CREATE_PLAN: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29) [CHOSEN]
+[12:34:39.536] [PID 96578] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=17.50, rows=1, parent_rti=1, parent_oid=16474)
+[12:34:39.538] [PID 96578] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=1, parent_oid=16474)
+[12:34:39.538] [PID 96578] ADD_PATH: T_BitmapHeapScan [T_BitmapHeapPath] (startup=4.28, total=8.30, rows=1, parent_rti=1, parent_oid=16474)
+[12:34:39.538] [PID 96578] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_oid=16474)
+[12:34:39.538] [PID 96578] CREATE_PLAN: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29) [CHOSEN]
 ```
 
 This time the optimizer has chosen the `Index Only Scan` plan, which has the lowest estimated cost. When we run `EXPLAIN (VERBOSE, ANALYZE)` on this query, we can confirm that the chosen plan matches what was reported in the trace output.
@@ -197,7 +199,7 @@ This time the optimizer has chosen the `Index Only Scan` plan, which has the low
 jan2=# EXPLAIN (VERBOSE, ANALYZE) SELECT * FROM test1 WHERE id = 5;
                                                            QUERY PLAN
 ---------------------------------------------------------------------------------------------------------------------------------
- Index Only Scan using test1_pkey on public.test1  (cost=0.28..8.29 rows=1 width=4) (actual time=0.215..0.221 rows=1.00 loops=1)
+ Index Only Scan using test1_pkey on public.test1  (cost=0.28..8.29 rows=1 width=4) (actual time=0.142..0.146 rows=1.00 loops=1)
    Output: id
    Index Cond: (test1.id = 5)
    Heap Fetches: 1
@@ -205,8 +207,8 @@ jan2=# EXPLAIN (VERBOSE, ANALYZE) SELECT * FROM test1 WHERE id = 5;
    Buffers: shared hit=3
  Planning:
    Buffers: shared hit=61
- Planning Time: 4.156 ms
- Execution Time: 0.784 ms
+ Planning Time: 2.209 ms
+ Execution Time: 0.376 ms
 (10 rows)
 ```
 
@@ -225,13 +227,13 @@ SELECT * FROM test1 ORDER BY id;
 The tracer output shows the following alternatives being considered by the optimizer:
 
 ```
-[11:14:13.732] [PID 90032] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16385)
-[11:14:13.732] [PID 90032] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16385)
-[11:14:13.732] [PID 90032] ADD_PATH: T_Sort [T_SortPath] (startup=64.83, total=67.33, rows=1000, outer_rti=1, outer_oid=16385)
-[11:14:13.732] [PID 90032] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16385)
-[11:14:13.733] [PID 90032] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_oid=16385)
-[11:14:13.733] [PID 90032] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_oid=16385)
-[11:14:13.733] [PID 90032] CREATE_PLAN: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27) [CHOSEN]
+[12:34:01.152] [PID 96446] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16474)
+[12:34:01.152] [PID 96446] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16474)
+[12:34:01.152] [PID 96446] ADD_PATH: T_Sort [T_SortPath] (startup=64.83, total=67.33, rows=1000, outer_rti=1, outer_oid=16474)
+[12:34:01.152] [PID 96446] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16474)
+[12:34:01.152] [PID 96446] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_oid=16474)
+[12:34:01.152] [PID 96446] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_oid=16474)
+[12:34:01.152] [PID 96446] CREATE_PLAN: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27) [CHOSEN]
 ```
 
 This indicates that regular sequential scans, index only scans, and sorting plans are all considered by the optimizer.
@@ -240,15 +242,15 @@ This indicates that regular sequential scans, index only scans, and sorting plan
 jan2=# EXPLAIN (VERBOSE, ANALYZE) SELECT * FROM test1 ORDER BY id;
                                                                QUERY PLAN
 ----------------------------------------------------------------------------------------------------------------------------------------
- Index Only Scan using test1_pkey on public.test1  (cost=0.28..43.27 rows=1000 width=4) (actual time=0.322..6.862 rows=1000.00 loops=1)
+ Index Only Scan using test1_pkey on public.test1  (cost=0.28..43.27 rows=1000 width=4) (actual time=0.306..1.364 rows=1000.00 loops=1)
    Output: id
    Heap Fetches: 1000
    Index Searches: 1
    Buffers: shared hit=9
  Planning:
    Buffers: shared hit=64
- Planning Time: 4.482 ms
- Execution Time: 7.787 ms
+ Planning Time: 2.292 ms
+ Execution Time: 1.685 ms
 (9 rows)
 ```
 
@@ -267,20 +269,20 @@ SELECT COUNT(*) FROM test1 GROUP BY id;
 The tracer output shows the following alternatives being considered by the optimizer:
 
 ```
-[11:14:04.792] [PID 89974] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16385)
-[11:14:04.792] [PID 89974] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16385)
-[11:14:04.792] [PID 89974] ADD_PATH: T_Agg [T_AggPath] (startup=64.83, total=82.33, rows=1000)
-[11:14:04.792] [PID 89974] ADD_PATH: T_Sort [T_SortPath] (startup=64.83, total=67.33, rows=1000, outer_rti=1, outer_oid=16385)
-[11:14:04.792] [PID 89974] ADD_PATH: T_Agg [T_AggPath] (startup=0.28, total=58.27, rows=1000, outer_rti=1, outer_oid=16385)
-[11:14:04.792] [PID 89974] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16385)
-[11:14:04.792] [PID 89974] ADD_PATH: T_Agg [T_AggPath] (startup=20.00, total=30.00, rows=1000, outer_rti=1, outer_oid=16385)
-[11:14:04.792] [PID 89974] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16385)
-[11:14:04.792] [PID 89974] ADD_PATH: T_Agg [T_AggPath] (startup=20.00, total=30.00, rows=1000, outer_rti=1, outer_oid=16385)
-[11:14:04.792] [PID 89974] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16385)
-[11:14:04.792] [PID 89974] ADD_PATH: T_Agg [T_AggPath] (startup=0.28, total=58.27, rows=1000, outer_rti=1, outer_oid=16385)
-[11:14:04.792] [PID 89974] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16385)
-[11:14:04.793] [PID 89974] CREATE_PLAN: T_Agg [T_AggPath] (startup=20.00, total=30.00) [CHOSEN]
-[11:14:04.793] [PID 89974] CREATE_PLAN: T_SeqScan [T_Path] (startup=0.00, total=15.00) [CHOSEN]
+[12:33:42.064] [PID 96377] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:42.066] [PID 96377] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:42.066] [PID 96377] ADD_PATH: T_Agg [T_AggPath] (startup=64.83, total=82.33, rows=1000)
+[12:33:42.066] [PID 96377] ADD_PATH: T_Sort [T_SortPath] (startup=64.83, total=67.33, rows=1000, outer_rti=1, outer_oid=16474)
+[12:33:42.066] [PID 96377] ADD_PATH: T_Agg [T_AggPath] (startup=0.28, total=58.27, rows=1000, outer_rti=1, outer_oid=16474)
+[12:33:42.066] [PID 96377] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:42.066] [PID 96377] ADD_PATH: T_Agg [T_AggPath] (startup=20.00, total=30.00, rows=1000, outer_rti=1, outer_oid=16474)
+[12:33:42.066] [PID 96377] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:42.066] [PID 96377] ADD_PATH: T_Agg [T_AggPath] (startup=20.00, total=30.00, rows=1000, outer_rti=1, outer_oid=16474)
+[12:33:42.066] [PID 96377] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:42.066] [PID 96377] ADD_PATH: T_Agg [T_AggPath] (startup=0.28, total=58.27, rows=1000, outer_rti=1, outer_oid=16474)
+[12:33:42.066] [PID 96377] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:42.066] [PID 96377] CREATE_PLAN: T_Agg [T_AggPath] (startup=20.00, total=30.00) [CHOSEN]
+[12:33:42.066] [PID 96377] CREATE_PLAN: T_SeqScan [T_Path] (startup=0.00, total=15.00) [CHOSEN]
 ```
 
 The query plan in PostgreSQL for this query looks like this:
@@ -289,18 +291,18 @@ The query plan in PostgreSQL for this query looks like this:
 jan2=# EXPLAIN (VERBOSE, ANALYZE) SELECT COUNT(*) FROM test1 GROUP BY id;
                                                       QUERY PLAN
 ----------------------------------------------------------------------------------------------------------------------
- HashAggregate  (cost=20.00..30.00 rows=1000 width=12) (actual time=4.479..5.588 rows=1000.00 loops=1)
+ HashAggregate  (cost=20.00..30.00 rows=1000 width=12) (actual time=0.972..1.242 rows=1000.00 loops=1)
    Output: count(*), id
    Group Key: test1.id
    Batches: 1  Memory Usage: 121kB
    Buffers: shared hit=5
-   ->  Seq Scan on public.test1  (cost=0.00..15.00 rows=1000 width=4) (actual time=0.108..0.877 rows=1000.00 loops=1)
+   ->  Seq Scan on public.test1  (cost=0.00..15.00 rows=1000 width=4) (actual time=0.058..0.263 rows=1000.00 loops=1)
          Output: id
          Buffers: shared hit=5
  Planning:
    Buffers: shared hit=70
- Planning Time: 3.188 ms
- Execution Time: 6.848 ms
+ Planning Time: 1.077 ms
+ Execution Time: 1.755 ms
 (12 rows)
 ```
 
@@ -319,45 +321,45 @@ SELECT * FROM test1 LEFT JOIN test2 ON (test1.id = test2.id);
 Now far more alternatives are considered by the optimizer, including different join strategies (merge join, hash join, nested loop) and different scan methods for each table. Wrapper paths such as `T_Material` (a materialized inner side for a nested loop) are shown together with the path they wrap (`outer_rti`/`outer_oid`).
 
 ```
-[11:13:46.594] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16385)
-[11:13:46.595] [PID 89858] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16385)
-[11:13:46.595] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16391)
-[11:13:46.595] [PID 89858] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=2, parent_oid=16391)
-[11:13:46.595] [PID 89858] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=0.33, rows=1, parent_rti=2, parent_oid=16391)
-[11:13:46.595] [PID 89858] ADD_PATH: T_BitmapHeapScan [T_BitmapHeapPath] (startup=0.30, total=4.32, rows=1, parent_rti=2, parent_oid=16391)
-[11:13:46.598] [PID 89858] ADD_PATH: T_MergeJoin [T_MergePath] (startup=129.66, total=149.66, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16385, inner_rti=2, inner_oid=16391)
-[11:13:46.598] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16385)
-[11:13:46.598] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16391)
-[11:13:46.598] [PID 89858] ADD_PATH: T_NestLoop [T_NestPath] (startup=0.00, total=27487.55, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16385, inner_rti=2, inner_oid=16391)
-[11:13:46.598] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16385)
-[11:13:46.598] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_NestLoop [T_NestPath] (startup=0.00, total=15017.53, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16385, inner_rti=2, inner_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16385)
-[11:13:46.599] [PID 89858] ADD_PATH: T_Material [T_MaterialPath] (startup=0.00, total=20.00, rows=1000, parent_rti=2, parent_oid=16391, outer_rti=2, outer_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_NestLoop [T_NestPath] (startup=0.28, total=27515.83, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16385, inner_rti=2, inner_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16385)
-[11:13:46.599] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_NestLoop [T_NestPath] (startup=0.28, total=15045.80, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16385, inner_rti=2, inner_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16385)
-[11:13:46.599] [PID 89858] ADD_PATH: T_Material [T_MaterialPath] (startup=0.00, total=20.00, rows=1000, parent_rti=2, parent_oid=16391, outer_rti=2, outer_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_MergeJoin [T_MergePath] (startup=65.10, total=125.60, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16385, inner_rti=2, inner_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16385)
-[11:13:46.599] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_MergeJoin [T_MergePath] (startup=0.55, total=101.55, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16385, inner_rti=2, inner_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16385)
-[11:13:46.599] [PID 89858] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=2, parent_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_HashJoin [T_HashPath] (startup=27.50, total=45.14, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16385, inner_rti=2, inner_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16385)
-[11:13:46.599] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_HashJoin [T_HashPath] (startup=27.50, total=45.14, rows=1000, join=JOIN_RIGHT, outer_rti=2, outer_oid=16391, inner_rti=1, inner_oid=16385)
-[11:13:46.599] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16385)
-[11:13:46.599] [PID 89858] ADD_PATH: T_HashJoin [T_HashPath] (startup=27.50, total=45.14, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16385, inner_rti=2, inner_oid=16391)
-[11:13:46.599] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16385)
-[11:13:46.599] [PID 89858] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16391)
-[11:13:46.599] [PID 89858] CREATE_PLAN: T_HashJoin [T_HashPath] (startup=27.50, total=45.14) [CHOSEN]
-[11:13:46.599] [PID 89858] CREATE_PLAN: T_SeqScan [T_Path] (startup=0.00, total=15.00) [CHOSEN]
-[11:13:46.599] [PID 89858] CREATE_PLAN: T_SeqScan [T_Path] (startup=0.00, total=15.00) [CHOSEN]
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:03.817] [PID 96241] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=2, parent_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=0.33, rows=1, parent_rti=2, parent_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_BitmapHeapScan [T_BitmapHeapPath] (startup=0.30, total=4.32, rows=1, parent_rti=2, parent_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_MergeJoin [T_MergePath] (startup=129.66, total=149.66, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16474, inner_rti=2, inner_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_NestLoop [T_NestPath] (startup=0.00, total=27487.55, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16474, inner_rti=2, inner_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_NestLoop [T_NestPath] (startup=0.00, total=15017.53, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16474, inner_rti=2, inner_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:03.817] [PID 96241] ADD_PATH: T_Material [T_MaterialPath] (startup=0.00, total=20.00, rows=1000, parent_rti=2, parent_oid=16480, outer_rti=2, outer_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_NestLoop [T_NestPath] (startup=0.28, total=27515.83, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16474, inner_rti=2, inner_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_NestLoop [T_NestPath] (startup=0.28, total=15045.80, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16474, inner_rti=2, inner_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:03.817] [PID 96241] ADD_PATH: T_Material [T_MaterialPath] (startup=0.00, total=20.00, rows=1000, parent_rti=2, parent_oid=16480, outer_rti=2, outer_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_MergeJoin [T_MergePath] (startup=65.10, total=125.60, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16474, inner_rti=2, inner_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_MergeJoin [T_MergePath] (startup=0.55, total=101.55, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16474, inner_rti=2, inner_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:03.817] [PID 96241] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=43.27, rows=1000, parent_rti=2, parent_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_HashJoin [T_HashPath] (startup=27.50, total=45.14, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16474, inner_rti=2, inner_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_HashJoin [T_HashPath] (startup=27.50, total=45.14, rows=1000, join=JOIN_RIGHT, outer_rti=2, outer_oid=16480, inner_rti=1, inner_oid=16474)
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:03.817] [PID 96241] ADD_PATH: T_HashJoin [T_HashPath] (startup=27.50, total=45.14, rows=1000, join=JOIN_LEFT, outer_rti=1, outer_oid=16474, inner_rti=2, inner_oid=16480)
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=1, parent_oid=16474)
+[12:33:03.817] [PID 96241] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=15.00, rows=1000, parent_rti=2, parent_oid=16480)
+[12:33:03.817] [PID 96241] CREATE_PLAN: T_HashJoin [T_HashPath] (startup=27.50, total=45.14) [CHOSEN]
+[12:33:03.817] [PID 96241] CREATE_PLAN: T_SeqScan [T_Path] (startup=0.00, total=15.00) [CHOSEN]
+[12:33:03.817] [PID 96241] CREATE_PLAN: T_SeqScan [T_Path] (startup=0.00, total=15.00) [CHOSEN]
 ```
 
 According to the trace output, the optimizer has chosen a `Hash Join` strategy for the join operation, and sequential scans for both tables. When we run `EXPLAIN (VERBOSE, ANALYZE)` on this query, we can confirm that the chosen plan matches what was reported in the trace output.
@@ -366,25 +368,25 @@ According to the trace output, the optimizer has chosen a `Hash Join` strategy f
 jan2=# EXPLAIN (VERBOSE, ANALYZE) SELECT * FROM test1 LEFT JOIN test2 ON (test1.id = test2.id);
                                                          QUERY PLAN
 ----------------------------------------------------------------------------------------------------------------------------
- Hash Left Join  (cost=27.50..45.14 rows=1000 width=8) (actual time=3.703..7.862 rows=1000.00 loops=1)
+ Hash Left Join  (cost=27.50..45.14 rows=1000 width=8) (actual time=1.078..1.893 rows=1000.00 loops=1)
    Output: test1.id, test2.id
    Inner Unique: true
    Hash Cond: (test1.id = test2.id)
    Buffers: shared hit=10
-   ->  Seq Scan on public.test1  (cost=0.00..15.00 rows=1000 width=4) (actual time=0.140..1.123 rows=1000.00 loops=1)
+   ->  Seq Scan on public.test1  (cost=0.00..15.00 rows=1000 width=4) (actual time=0.053..0.279 rows=1000.00 loops=1)
          Output: test1.id
          Buffers: shared hit=5
-   ->  Hash  (cost=15.00..15.00 rows=1000 width=4) (actual time=3.333..3.337 rows=1000.00 loops=1)
+   ->  Hash  (cost=15.00..15.00 rows=1000 width=4) (actual time=0.905..0.906 rows=1000.00 loops=1)
          Output: test2.id
          Buckets: 1024  Batches: 1  Memory Usage: 44kB
          Buffers: shared hit=5
-         ->  Seq Scan on public.test2  (cost=0.00..15.00 rows=1000 width=4) (actual time=0.122..1.028 rows=1000.00 loops=1)
+         ->  Seq Scan on public.test2  (cost=0.00..15.00 rows=1000 width=4) (actual time=0.031..0.276 rows=1000.00 loops=1)
                Output: test2.id
                Buffers: shared hit=5
  Planning:
    Buffers: shared hit=190
- Planning Time: 12.427 ms
- Execution Time: 8.761 ms
+ Planning Time: 3.765 ms
+ Execution Time: 2.224 ms
 (19 rows)
 ```
 
@@ -404,24 +406,24 @@ SELECT * FROM test1 LEFT JOIN test2 ON (test1.id = test2.id) WHERE test1.id=123;
 The trace output shows that the optimizer has just a few join strategies to consider. 
 
 ```
-[11:13:55.707] [PID 89916] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=17.50, rows=1, parent_rti=1, parent_oid=16385)
-[11:13:55.710] [PID 89916] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=1, parent_oid=16385)
-[11:13:55.710] [PID 89916] ADD_PATH: T_BitmapHeapScan [T_BitmapHeapPath] (startup=4.28, total=8.30, rows=1, parent_rti=1, parent_oid=16385)
-[11:13:55.710] [PID 89916] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=17.50, rows=1, parent_rti=2, parent_oid=16391)
-[11:13:55.710] [PID 89916] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=2, parent_oid=16391)
-[11:13:55.710] [PID 89916] ADD_PATH: T_BitmapHeapScan [T_BitmapHeapPath] (startup=4.28, total=8.30, rows=1, parent_rti=2, parent_oid=16391)
-[11:13:55.710] [PID 89916] ADD_PATH: T_NestLoop [T_NestPath] (startup=0.55, total=16.60, rows=1, join=JOIN_LEFT, outer_rti=1, outer_oid=16385, inner_rti=2, inner_oid=16391)
-[11:13:55.710] [PID 89916] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=1, parent_oid=16385)
-[11:13:55.710] [PID 89916] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=2, parent_oid=16391)
-[11:13:55.710] [PID 89916] ADD_PATH: T_NestLoop [T_NestPath] (startup=0.55, total=16.60, rows=1, join=JOIN_LEFT, outer_rti=1, outer_oid=16385, inner_rti=2, inner_oid=16391)
-[11:13:55.710] [PID 89916] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=1, parent_oid=16385)
-[11:13:55.710] [PID 89916] ADD_PATH: T_Material [T_MaterialPath] (startup=0.28, total=8.30, rows=1, parent_rti=2, parent_oid=16391, outer_rti=2, outer_oid=16391)
-[11:13:55.710] [PID 89916] ADD_PATH: T_NestLoop [T_NestPath] (startup=0.55, total=16.60, rows=1, join=JOIN_LEFT, outer_rti=1, outer_oid=16385, inner_rti=2, inner_oid=16391)
-[11:13:55.710] [PID 89916] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=1, parent_oid=16385)
-[11:13:55.710] [PID 89916] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=2, parent_oid=16391)
-[11:13:55.710] [PID 89916] CREATE_PLAN: T_NestLoop [T_NestPath] (startup=0.55, total=16.60) [CHOSEN]
-[11:13:55.710] [PID 89916] CREATE_PLAN: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29) [CHOSEN]
-[11:13:55.710] [PID 89916] CREATE_PLAN: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29) [CHOSEN]
+[12:33:22.897] [PID 96310] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=17.50, rows=1, parent_rti=1, parent_oid=16474)
+[12:33:22.897] [PID 96310] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=1, parent_oid=16474)
+[12:33:22.897] [PID 96310] ADD_PATH: T_BitmapHeapScan [T_BitmapHeapPath] (startup=4.28, total=8.30, rows=1, parent_rti=1, parent_oid=16474)
+[12:33:22.897] [PID 96310] ADD_PATH: T_SeqScan [T_Path] (startup=0.00, total=17.50, rows=1, parent_rti=2, parent_oid=16480)
+[12:33:22.897] [PID 96310] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=2, parent_oid=16480)
+[12:33:22.897] [PID 96310] ADD_PATH: T_BitmapHeapScan [T_BitmapHeapPath] (startup=4.28, total=8.30, rows=1, parent_rti=2, parent_oid=16480)
+[12:33:22.897] [PID 96310] ADD_PATH: T_NestLoop [T_NestPath] (startup=0.55, total=16.60, rows=1, join=JOIN_LEFT, outer_rti=1, outer_oid=16474, inner_rti=2, inner_oid=16480)
+[12:33:22.898] [PID 96310] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=1, parent_oid=16474)
+[12:33:22.898] [PID 96310] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=2, parent_oid=16480)
+[12:33:22.898] [PID 96310] ADD_PATH: T_NestLoop [T_NestPath] (startup=0.55, total=16.60, rows=1, join=JOIN_LEFT, outer_rti=1, outer_oid=16474, inner_rti=2, inner_oid=16480)
+[12:33:22.898] [PID 96310] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=1, parent_oid=16474)
+[12:33:22.898] [PID 96310] ADD_PATH: T_Material [T_MaterialPath] (startup=0.28, total=8.30, rows=1, parent_rti=2, parent_oid=16480, outer_rti=2, outer_oid=16480)
+[12:33:22.898] [PID 96310] ADD_PATH: T_NestLoop [T_NestPath] (startup=0.55, total=16.60, rows=1, join=JOIN_LEFT, outer_rti=1, outer_oid=16474, inner_rti=2, inner_oid=16480)
+[12:33:22.898] [PID 96310] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=1, parent_oid=16474)
+[12:33:22.898] [PID 96310] ADD_PATH: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29, rows=1, parent_rti=2, parent_oid=16480)
+[12:33:22.898] [PID 96310] CREATE_PLAN: T_NestLoop [T_NestPath] (startup=0.55, total=16.60) [CHOSEN]
+[12:33:22.898] [PID 96310] CREATE_PLAN: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29) [CHOSEN]
+[12:33:22.898] [PID 96310] CREATE_PLAN: T_IndexOnlyScan [T_IndexPath] (startup=0.28, total=8.29) [CHOSEN]
 ```
 
 This time, the optimizer has chosen a `Nested Loop Join` strategy for the join operation, and index scans for both tables. When we run `EXPLAIN (VERBOSE, ANALYZE)` on this query, we can confirm that the chosen plan matches what was reported in the trace output.
@@ -431,17 +433,17 @@ This time, the optimizer has chosen a `Nested Loop Join` strategy for the join o
 jan2=# EXPLAIN (VERBOSE, ANALYZE) SELECT * FROM test1 LEFT JOIN test2 ON (test1.id = test2.id) WHERE test1.id=123;
                                                               QUERY PLAN
 ---------------------------------------------------------------------------------------------------------------------------------------
- Nested Loop Left Join  (cost=0.55..16.60 rows=1 width=8) (actual time=0.532..0.547 rows=1.00 loops=1)
+ Nested Loop Left Join  (cost=0.55..16.60 rows=1 width=8) (actual time=0.208..0.211 rows=1.00 loops=1)
    Output: test1.id, test2.id
    Inner Unique: true
    Buffers: shared hit=6
-   ->  Index Only Scan using test1_pkey on public.test1  (cost=0.28..8.29 rows=1 width=4) (actual time=0.221..0.232 rows=1.00 loops=1)
+   ->  Index Only Scan using test1_pkey on public.test1  (cost=0.28..8.29 rows=1 width=4) (actual time=0.114..0.115 rows=1.00 loops=1)
          Output: test1.id
          Index Cond: (test1.id = 123)
          Heap Fetches: 1
          Index Searches: 1
          Buffers: shared hit=3
-   ->  Index Only Scan using test2_pkey on public.test2  (cost=0.28..8.29 rows=1 width=4) (actual time=0.264..0.264 rows=1.00 loops=1)
+   ->  Index Only Scan using test2_pkey on public.test2  (cost=0.28..8.29 rows=1 width=4) (actual time=0.090..0.090 rows=1.00 loops=1)
          Output: test2.id
          Index Cond: (test2.id = 123)
          Heap Fetches: 1
@@ -449,8 +451,8 @@ jan2=# EXPLAIN (VERBOSE, ANALYZE) SELECT * FROM test1 LEFT JOIN test2 ON (test1.
          Buffers: shared hit=3
  Planning:
    Buffers: shared hit=162
- Planning Time: 10.457 ms
- Execution Time: 1.291 ms
+ Planning Time: 2.018 ms
+ Execution Time: 0.378 ms
 (20 rows)
 ```
 
