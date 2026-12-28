@@ -26,7 +26,7 @@ Key features:
 - Shows cost estimates (startup and total) for each alternative
 - Highlights which plan was ultimately chosen
 
-**Note:** This tool relies on [eBPF](https://ebpf.io/) (_Extended Berkeley Packet Filter_) technology and requires root privileges to run. The DWARF debug information of PostgreSQL must be available, either in the binary (a build with `-g`) or as a separate debug symbols package (e.g., `postgresql-17-dbgsym`), see [PostgreSQL Build](#postgresql-build).
+**Note:** This tool relies on [eBPF](https://ebpf.io/) (_Extended Berkeley Packet Filter_) technology and requires root privileges to run. The DWARF debug information of PostgreSQL must be available, either in the binary (a build with `-g`), as a separate debug symbols package (e.g., `postgresql-17-dbgsym`), or on a [debuginfod](https://sourceware.org/elfutils/Debuginfod.html) server, see [PostgreSQL Build](#postgresql-build).
 
 > [!IMPORTANT]
 > Early prototype implementation not intended for production use (see limitations below)
@@ -76,6 +76,9 @@ sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -v
 
 # Use a larger buffer for the events (in MiB, default: 32)
 sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres --buffer-size 128
+
+# Download the debug symbols (only for Debian's own packages, see Debuginfod)
+sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres --debuginfod-urls https://debuginfod.debian.net
 ```
 
 
@@ -532,7 +535,7 @@ The implementation uses pointer-based tracking plus timestamp/type disambiguatio
 
 ## ⚠️ Known Limitations
 - Only some node types are currently supported. Paths with multiple children besides joins (e.g., `T_Append`, `T_MergeAppend`) are not linked to their children.
-- Requires the DWARF debug information of PostgreSQL, a build with `-g` or the debug symbols package (see [PostgreSQL Build](#postgresql-build)).
+- Requires the DWARF debug information of PostgreSQL, provided by a build with `-g`, the debug symbols package, or a debuginfod server (see [PostgreSQL Build](#postgresql-build)).
 - The support for production builds is experimental (see [Production Builds](#production-builds-experimental)).
 - Partial (parallel) path alternatives are not captured, since the `add_partial_path()` function is not instrumented. A chosen parallel plan is still shown completely, including the paths below `T_Gather`.
 - The chosen plan tree is followed for up to 32 nodes, a limit imposed by the number of eBPF tail calls. Larger trees are truncated; in verbose mode (`-v`), a warning is printed when the tracer is stopped.
@@ -543,10 +546,11 @@ The implementation uses pointer-based tracking plus timestamp/type disambiguatio
 - Linux with eBPF support (kernel 5.8+)
 - Python 3.11+
 - Root privileges (required for eBPF)
-- PostgreSQL 17, 18, or 19 with debug information (a build with `-g` or the debug symbols package, e.g., `postgresql-17-dbgsym`)
+- PostgreSQL 17, 18, or 19 with debug information (a build with `-g`, a debug symbols package such as `postgresql-17-dbgsym`, or a debuginfod server)
 - BCC (BPF Compiler Collection)
 - graphviz (for visualization)
 - psycopg2 (required for OID resolution)
+- libdebuginfod (optional, to download debug symbols)
 
 ### Installing Dependencies
 
@@ -558,6 +562,10 @@ sudo apt-get install bpfcc-tools python3-bpfcc
 
 # Install graphviz
 sudo apt-get install graphviz
+
+# Optional: install the debuginfod client library to download debug symbols
+# (libdebuginfod1 on Debian 12 and Ubuntu 22.04)
+sudo apt-get install libdebuginfod1t64
 
 # Install the tool
 pip install pg_plan_alternatives
@@ -583,7 +591,7 @@ To install the latest development snapshot, use `pip install git+https://github.
 ## PostgreSQL Build
 The software is tested with PostgreSQL versions 17, 18, and 19: with debug builds, optimized builds (`-O2`), and the packages of [apt.postgresql.org](https://wiki.postgresql.org/wiki/Apt) on x86_64 and arm64.
 
-`pg_plan_alternatives` reads the layout of the planner structs (e.g. `Path`), the `JoinType` and `NodeTag` enums and the copies of the traced functions from the [DWARF](https://dwarfstd.org/) debug info. It looks in the debug info in the binary itself (if the binary was compiled with `-g`), in `/usr/lib/debug/.build-id/`, and in the file referenced by the `.gnu_debuglink` section. Debug info compressed with `dwz` (as in the debug symbols packages for Debian and Ubuntu) is supported. The struct offsets are cached in the file `.pg_dwarf_cache` in the current directory.
+`pg_plan_alternatives` reads the layout of the planner structs (e.g. `Path`), the `JoinType` and `NodeTag` enums and the copies of the traced functions from the [DWARF](https://dwarfstd.org/) debug info. It looks in the debug info in the binary itself (if the binary was compiled with `-g`), in `/usr/lib/debug/.build-id/`, in the file referenced by the `.gnu_debuglink` section, and optionally on [debuginfod](#debuginfod) servers. Debug info compressed with `dwz` (as in the debug symbols packages for Debian and Ubuntu) is supported. The struct offsets are cached in the file `.pg_dwarf_cache` in the current directory.
 
 To compile PostgreSQL for development, the following CFLAGS are recommended: `CFLAGS="-ggdb -Og -g3 -fno-omit-frame-pointer"`.
 
@@ -597,6 +605,20 @@ The binaries of production builds (e.g., the packages of the Linux distributions
 ```shell
 sudo apt install postgresql-17-dbgsym
 ```
+
+#### Debuginfod
+
+If the debug symbols are not installed, `pg_plan_alternatives` can download them from [debuginfod](https://sourceware.org/elfutils/Debuginfod.html) servers. Many distributions provide such a server for their own packages (e.g., `https://debuginfod.debian.net` for Debian):
+
+```shell
+sudo pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres --debuginfod-urls https://debuginfod.debian.net
+```
+
+* The remote servers are contacted only when `--debuginfod-urls` or the `DEBUGINFOD_URLS` environment variable is set. Because `sudo` usually does not preserve this variable, you will need the option in most cases. Separate multiple URLs with spaces.
+* The `libdebuginfod` client library is required, for example through the `libdebuginfod1t64` or `libdebuginfod1` package. It caches downloaded files, for example in `/root/.cache/debuginfod_client`. Further environment variables for its configuration are described in [debuginfod-find(1)](https://manpages.debian.org/debuginfod-find.1).
+* Packages from [apt.postgresql.org](https://wiki.postgresql.org/wiki/Apt) are not available through Debian's debuginfod server. Install the corresponding `-dbgsym` package instead.
+
+#### Limitations
 
 Known limitations of production builds:
 * If a parameter is optimized out at an inlined copy, `pg_plan_alternatives` prints a warning at startup. The calls of this copy are traced incompletely (e.g., without the relation OIDs if the `rte` of `set_rel_pathlist` is unknown).

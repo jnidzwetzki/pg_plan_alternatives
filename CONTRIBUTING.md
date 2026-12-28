@@ -27,7 +27,7 @@ ruff format src tests
 clang-format -i src/pg_plan_alternatives/bpf/*.c
 ```
 
-Some tests compile small C programs to test the reading of the DWARF debug information. They need `gcc`; the tests with `dwz` and with arm64 binaries (`gcc-aarch64-linux-gnu`) are skipped if these tools are not installed.
+Some tests compile small C programs to test the reading of the DWARF debug information. They need `gcc`; the tests with `dwz` and with arm64 binaries (`gcc-aarch64-linux-gnu`) are skipped if these tools are not installed. The download of debug information with debuginfod is tested with a local server and needs `libdebuginfod`.
 
 The integration tests (see `.github/workflows/integration_tests.yml`) trace a query with debug builds, optimized builds, and the packages of [apt.postgresql.org](https://wiki.postgresql.org/wiki/Apt) using `.github/scripts/trace_query.sh`.
 

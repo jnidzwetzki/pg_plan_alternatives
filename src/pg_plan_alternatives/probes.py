@@ -14,6 +14,7 @@ the returns of functions as well.
 """
 
 import re
+import struct
 import sys
 from typing import NamedTuple
 
@@ -136,7 +137,9 @@ class ProbeSites:
                 all_sites = resolver.find_sites(
                     probe.function, probe.source_file, probe.args
                 )
-                covered = symbol_addresses | self.partial_copies(probe.function)
+                covered = symbol_addresses | self.partial_copies(
+                    debug_info, probe.function
+                )
                 probe_sites = [
                     site for site in all_sites if site.address not in covered
                 ]
@@ -146,8 +149,8 @@ class ProbeSites:
                     raise ValueError(
                         f"Unable to locate function {probe.function} in "
                         f"{self.path}. Install the debug symbols of PostgreSQL "
-                        "(e.g., postgresql-17-dbgsym) or use a build with debug "
-                        "information (-g)"
+                        "(e.g., postgresql-17-dbgsym), use a build with debug "
+                        "information (-g), or use --debuginfod-urls"
                     )
                 raise ValueError(
                     f"Unable to locate function {probe.function} in "
@@ -171,7 +174,8 @@ class ProbeSites:
         site_probes, self.site_probes = render_sites(sites)
         return site_probes
 
-    def partial_copies(self, function):
+    @staticmethod
+    def partial_copies(debug_info, function):
         """
         The addresses of the partial copies of a function. With partial
         inlining, GCC inlines the beginning of a function (e.g., a check
@@ -179,12 +183,34 @@ class ProbeSites:
         rest of the function (function.part.N). The rest looks like an
         out-of-line copy in the DWARF debug information, but probing it would
         report a call that is already reported by the inlined copy again.
+
+        The symbols are read from the debug information, since BCC does not
+        find them if the debug information was downloaded with debuginfod.
         """
-        return {
-            address
-            for _, address in BPFHelper.user_functions_and_addresses(
-                self.path, rf"^{re.escape(function)}\.part\.\d+$"
+        symbols = debug_info.get_section_by_name(".symtab")
+        if symbols is None:
+            return set()
+
+        # Find the names in the string table and then the symbols that refer
+        # to them. A name can be stored as the end of a longer name. Iterating
+        # over the symbols with pyelftools takes several seconds for PostgreSQL.
+        name_offsets = {
+            match.start()
+            for match in re.finditer(
+                rb"%s\.part\.\d+(?=\x00)" % re.escape(function).encode(),
+                symbols.stringtable.data(),
             )
+        }
+        if not name_offsets:
+            return set()
+
+        # Elf64_Sym: st_name, st_info, st_other, st_shndx, st_value, st_size
+        # (all supported architectures have 64 bit)
+        layout = ("<" if debug_info.little_endian else ">") + "IBBHQQ"
+        return {
+            value
+            for name, _, _, _, value, _ in struct.iter_unpack(layout, symbols.data())
+            if name in name_offsets
         }
 
     @staticmethod

@@ -17,7 +17,7 @@ from datetime import datetime
 from enum import IntEnum, auto
 from typing import ClassVar
 
-from pg_plan_alternatives import __version__
+from pg_plan_alternatives import __version__, debuginfod
 from pg_plan_alternatives.helper import (
     BPFHelper,
     DwarfOffsetHelper,
@@ -45,6 +45,9 @@ pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -o plans.jso
 
 # Be verbose
 pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres -p 1234 -v
+
+# Download the debug symbols of the Debian package
+pg_plan_alternatives -x /usr/lib/postgresql/17/bin/postgres --debuginfod-urls https://debuginfod.debian.net
 """
 
 
@@ -119,6 +122,14 @@ parser.add_argument(
     help="output file (default: stdout)",
 )
 BPFHelper.add_buffer_size_argument(parser)
+parser.add_argument(
+    "--debuginfod-urls",
+    type=str,
+    metavar="URLS",
+    help="download the debug information from these debuginfod servers (separated "
+    "by spaces) if it is not installed (default: the environment variable "
+    f"{debuginfod.URLS_VARIABLE}, which sudo usually does not pass on)",
+)
 parser.add_argument(
     "--dry-run",
     action="store_true",
@@ -465,6 +476,10 @@ def main():
     if not os.path.exists(args.exec):
         print(f"Error: Binary not found: {args.exec}", file=sys.stderr)
         sys.exit(1)
+
+    # Read by libdebuginfod (also if BCC uses it to resolve symbols)
+    if args.debuginfod_urls is not None:
+        os.environ[debuginfod.URLS_VARIABLE] = args.debuginfod_urls
 
     # Create tracer and initialize (compile/load BPF and attach probes)
     tracer = PlanAlternativesTracer(args)

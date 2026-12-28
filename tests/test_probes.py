@@ -3,6 +3,7 @@ Tests of the probes of the traced functions (adapted from pg-lock-tracer)
 """
 
 import re
+import struct
 import sys
 import unittest
 from unittest import mock
@@ -31,6 +32,23 @@ def site(address, kind="inlined"):
     )
 
 
+def debug_info_with_symbols(symbols):
+    """
+    A debug file with the given symbols (name -> address)
+    """
+    names = b"\x00"
+    entries = b""
+    for name, address in symbols.items():
+        entries += struct.pack("<IBBHQQ", len(names), 0, 0, 0, address, 0)
+        names += name.encode() + b"\x00"
+
+    debug_info = mock.Mock(little_endian=True)
+    symbol_table = debug_info.get_section_by_name.return_value
+    symbol_table.data.return_value = entries
+    symbol_table.stringtable.data.return_value = names
+    return debug_info
+
+
 def printed(output):
     """
     The messages printed to stderr
@@ -54,11 +72,13 @@ class ProbeTests(unittest.TestCase):
 
 
 class CallSiteTests(unittest.TestCase):
-    def resolve(self, symbols, sites, debug_info=True, part_symbols=(), verbose=False):
+    def resolve(
+        self, symbols, sites, debug_info=True, part_symbols=None, verbose=False
+    ):
         """
         Resolve the call sites of add_path with the given symbol addresses
-        (of add_path and of its partial copies add_path.part.N) and DWARF
-        call sites
+        and DWARF call sites. part_symbols are the symbols of the debug
+        information (e.g., of the partial copies add_path.part.N).
         """
         tracer = ProbeSites("/bin/postgres", verbose=verbose)
 
@@ -68,15 +88,15 @@ class CallSiteTests(unittest.TestCase):
         def symbol_addresses(_path, regex):
             if re.match(regex, "add_path"):
                 return [(b"add_path", address) for address in symbols]
-            if re.match(regex, "add_path.part.0"):
-                return [(b"add_path.part.0", address) for address in part_symbols]
             return []
 
         module = "pg_plan_alternatives.probes"
         with (
             mock.patch(
                 f"{module}.find_debug_info",
-                return_value=object() if debug_info else None,
+                return_value=(
+                    debug_info_with_symbols(part_symbols or {}) if debug_info else None
+                ),
             ),
             mock.patch(f"{module}.DwarfSiteResolver", return_value=resolver),
             mock.patch(
@@ -166,11 +186,40 @@ class CallSiteTests(unittest.TestCase):
         """
         tracer, _ = self.resolve(
             [0x100],
-            [site(0x200), site(0x300, kind="out_of_line")],
-            part_symbols=[0x300],
+            [
+                site(0x200),
+                site(0x300, kind="out_of_line"),
+                site(0x400, kind="out_of_line"),
+            ],
+            part_symbols={
+                "add_path.part.0": 0x300,
+                "add_path.part.0.cold": 0x400,
+                "xadd_path.part.0": 0x400,
+            },
         )
 
-        self.assertListEqual([("site_add_path_200", 0x200)], tracer.site_probes)
+        self.assertListEqual(
+            [("site_add_path_200", 0x200), ("site_add_path_200", 0x400)],
+            tracer.site_probes,
+        )
+
+    def test_partial_copies_shared_name(self):
+        """
+        The linker stores a name that is the end of another name only once
+        """
+        debug_info = debug_info_with_symbols({"xadd_path.part.0": 0x400})
+        symbol_table = debug_info.get_section_by_name.return_value
+        symbol_table.data.return_value += struct.pack("<IBBHQQ", 2, 0, 0, 0, 0x300, 0)
+
+        self.assertSetEqual({0x300}, ProbeSites.partial_copies(debug_info, "add_path"))
+
+    def test_partial_copies_without_symbols(self):
+        """
+        Debug information without a symbol table
+        """
+        debug_info = mock.Mock()
+        debug_info.get_section_by_name.return_value = None
+        self.assertSetEqual(set(), ProbeSites.partial_copies(debug_info, "add_path"))
 
     def test_no_symbol_and_no_debug_info(self):
         """

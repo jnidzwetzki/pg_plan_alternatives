@@ -375,7 +375,7 @@ class DwarfOffsetHelper:
 
         The debug information is searched in the binary itself and in its
         separate debug file (e.g., installed by the -dbgsym packages of the
-        distributions, see find_debug_info()).
+        distributions or downloaded with debuginfod, see find_debug_info()).
         """
         elf_file = find_debug_info(binary_path)
 
@@ -386,8 +386,9 @@ class DwarfOffsetHelper:
             if not elf_file.get_section_by_name(".debug_info"):
                 raise ValueError(
                     f"No DWARF debug information found for {binary_path}. Install "
-                    "the debug symbols of PostgreSQL (e.g., postgresql-17-dbgsym) "
-                    "or use a build with debug information (-g)"
+                    "the debug symbols of PostgreSQL (e.g., postgresql-17-dbgsym), "
+                    "use a build with debug information (-g), or download the debug "
+                    "symbols of a distribution package with --debuginfod-urls"
                 )
 
         return elf_file.get_dwarf_info()
