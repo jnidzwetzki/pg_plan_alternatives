@@ -9,7 +9,8 @@ name: PR Handling
 #################
 
 on:
-  pull_request_target:
+  # Needed to assign pull requests from forks, no code of the PR is executed
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
     types: [ opened, reopened ]
     
 permissions:
@@ -22,5 +23,5 @@ jobs:
     name: Assign PR to author
     runs-on: ubuntu-latest
     steps:
-      - uses: toshimaru/auto-author-assign@v3.1.1
+      - uses: toshimaru/auto-author-assign@415448809ea5ba0e171b251632720b009df3d8d6 # v3.1.1
  
